@@ -191,7 +191,7 @@ fun MainActivity.showSettings() {
         if (accOn) "ON" else "OFF",
         if (accOn) Color.parseColor("#2E9E5B") else C_ORANGE
     ) {
-        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        if (accOn) startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) else startAccGuide()
     }
 
     divider()
