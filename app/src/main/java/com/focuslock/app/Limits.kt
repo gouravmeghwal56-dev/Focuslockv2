@@ -20,6 +20,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
@@ -204,8 +205,8 @@ object LimitsUi {
     }
 
     fun page(a: MainActivity): View {
-        val outer = LinearLayout(a)
-        outer.orientation = LinearLayout.VERTICAL
+        // FrameLayout: upar tabs (fixed height), uske neeche content poori jagah leta hai
+        val outer = FrameLayout(a)
 
         // ---- top tabs: Schedule | Limits ----
         val tabs = LinearLayout(a)
@@ -232,14 +233,12 @@ object LimitsUi {
             lp.setMargins(a.dp(2), 0, a.dp(2), 0)
             tabs.addView(tv, lp)
         }
-        outer.addView(tabs, LinearLayout.LayoutParams(a.MATCH, a.WRAP))
-        outer.addView(gap(a, 8))
+        outer.addView(tabs, FrameLayout.LayoutParams(a.MATCH, a.dp(56)))
 
-        if (subTab == 0) {
-            outer.addView(a.routinesPage(), LinearLayout.LayoutParams(a.MATCH, 0, 1f))
-        } else {
-            outer.addView(limitsContent(a), LinearLayout.LayoutParams(a.MATCH, 0, 1f))
-        }
+        val content = if (subTab == 0) a.routinesPage() else limitsContent(a)
+        val clp = FrameLayout.LayoutParams(a.MATCH, a.MATCH)
+        clp.topMargin = a.dp(64)
+        outer.addView(content, clp)
         return outer
     }
 
