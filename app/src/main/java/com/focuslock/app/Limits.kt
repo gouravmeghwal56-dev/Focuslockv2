@@ -1,5 +1,6 @@
 package com.focuslock.app
 
+import android.animation.ValueAnimator
 import android.app.AlertDialog
 import android.app.AppOpsManager
 import android.app.usage.UsageEvents
@@ -19,6 +20,7 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.widget.BaseAdapter
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -112,6 +114,27 @@ object Limits {
 class LimitBarView(ctx: Context, private val frac: Float, private val fill: Int) : View(ctx) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
+    private var shown = 0f
+    private var anim: ValueAnimator? = null
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        val an = ValueAnimator.ofFloat(0f, 1f)
+        an.startDelay = 250L
+        an.duration = 700L
+        an.interpolator = DecelerateInterpolator(1.8f)
+        an.addUpdateListener {
+            shown = it.animatedValue as Float
+            invalidate()
+        }
+        an.start()
+        anim = an
+    }
+
+    override fun onDetachedFromWindow() {
+        anim?.cancel()
+        super.onDetachedFromWindow()
+    }
 
     override fun onDraw(canvas: Canvas) {
         val h = height.toFloat()
@@ -120,7 +143,7 @@ class LimitBarView(ctx: Context, private val frac: Float, private val fill: Int)
         paint.color = Color.parseColor("#DDD6D5")
         rect.set(0f, 0f, w, h)
         canvas.drawRoundRect(rect, r, r, paint)
-        val fw = w * frac.coerceIn(0f, 1f)
+        val fw = w * frac.coerceIn(0f, 1f) * shown
         if (fw > 0f) {
             paint.color = fill
             rect.set(0f, 0f, maxOf(fw, h), h)
@@ -129,13 +152,11 @@ class LimitBarView(ctx: Context, private val frac: Float, private val fill: Int)
     }
 }
 
-/** Left panel: hourglass aur "App Limits" title. */
-class HourglassArtView(ctx: Context) : View(ctx) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val rect = RectF()
+/** Ret girti hai, phir hourglass palat jata hai. */
+class HourglassArtView(ctx: Context) : QuoteArtView(ctx, "Your Time", "Deserves Better.") {
     private val path = Path()
 
-    /** Hourglass ke kaanch ki outline. */
+    /** Hourglass ke kaanch ki outline (center 100, 91). */
     private fun glass() {
         path.reset()
         path.moveTo(62f, 34f)
@@ -147,78 +168,59 @@ class HourglassArtView(ctx: Context) : View(ctx) {
         path.close()
     }
 
-    override fun onDraw(canvas: Canvas) {
-        val w = width.toFloat()
-        val dens = resources.displayMetrics.density
-        val a = "App "
-        val b = "Limits"
-        paint.typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
-        var size = minOf(w * 0.11f, dens * 32.4f)
-        paint.textSize = size
-        val widest = paint.measureText(a + b)
-        if (widest > w * 0.92f) size *= (w * 0.92f) / widest
-        val textH = size * 2.8f
+    override fun drawArt(c: Canvas, now: Long) {
+        val fallMs = 6000L
+        val flipMs = 900L
+        val t = now % (fallMs + flipMs)
+        val p = (t / fallMs.toFloat()).coerceIn(0f, 1f)          // kitni ret gir chuki
+        val f = ((t - fallMs) / flipMs.toFloat()).coerceIn(0f, 1f)
+        val flip = f * f * (3f - 2f * f)                          // smooth palatna
 
-        // drawing 200 x 170 grid par, title ke upar bachi jagah ke hisaab se scale
-        val s = minOf(w / 200f, (height - textH) / 170f)
-        if (s <= 0f) return
-        val top = (height - 170f * s - textH) / 2f
-        canvas.save()
-        canvas.translate((w - 200f * s) / 2f, top)
-        canvas.scale(s, s)
+        shadow(c, 56f)
+
+        // chamak wali 3 lines: halki si dhadakti hain
+        val glow = Math.sin(now % 1400L / 1400.0 * 2.0 * Math.PI).toFloat() * 2f
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 6f
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = C_ORANGE
+        c.drawLine(153f + glow, 30f - glow, 158f + glow, 17f - glow, paint)
+        c.drawLine(161f + glow, 40f - glow, 175f + glow, 26f - glow, paint)
+        c.drawLine(166f + glow, 52f - glow, 180f + glow, 46f - glow, paint)
+
+        c.save()
+        c.rotate(180f * flip, 100f, 91f)
 
         paint.style = Paint.Style.FILL
         paint.color = Color.WHITE
         glass()
-        canvas.drawPath(path, paint)
+        c.drawPath(path, paint)
 
-        // ret: upar bachi hui, neeche jama
+        c.save()
+        c.clipPath(path)
         paint.color = C_ORANGE
-        path.reset()
-        path.moveTo(72f, 58f)
-        path.quadTo(100f, 52f, 128f, 58f)
-        path.quadTo(112f, 74f, 100f, 86f)
-        path.quadTo(88f, 74f, 72f, 58f)
-        path.close()
-        canvas.drawPath(path, paint)
-        path.reset()
-        path.moveTo(68f, 144f)
-        path.lineTo(100f, 112f)
-        path.lineTo(132f, 144f)
-        path.close()
-        canvas.drawPath(path, paint)
-        canvas.drawRect(99f, 86f, 101f, 114f, paint)
+        // upar ki ret (neck par khatam hoti hai)
+        if (p < 1f) c.drawRect(50f, 56f + 35f * p, 150f, 91f, paint)
+        // neeche jama ret; palatte waqt neck ki taraf khisakti hai taaki loop smooth rahe
+        val slide = 22f * flip
+        if (p > 0f) c.drawRect(50f, 148f - 35f * p - slide, 150f, 148f - slide, paint)
+        if (p < 1f) {
+            c.drawRect(99f, 91f, 101f, 148f - 35f * p, paint)
+            for (k in 0..3) {
+                val gy = 93f + ((now % 600L) / 600f * 14f + k * 14f)
+                if (gy < 146f - 35f * p) c.drawCircle(if (k % 2 == 0) 97.5f else 102.5f, gy, 1.4f, paint)
+            }
+        }
+        c.restore()
 
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 4f
-        paint.strokeCap = Paint.Cap.ROUND
         paint.color = C_DARK
         glass()
-        canvas.drawPath(path, paint)
-
-        paint.style = Paint.Style.FILL
-        rect.set(52f, 22f, 148f, 35f)
-        canvas.drawRoundRect(rect, 6f, 6f, paint)
-        rect.set(52f, 147f, 148f, 160f)
-        canvas.drawRoundRect(rect, 6f, 6f, paint)
-
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 6f
-        paint.color = C_ORANGE
-        canvas.drawLine(153f, 30f, 158f, 17f, paint)
-        canvas.drawLine(161f, 40f, 175f, 26f, paint)
-        canvas.drawLine(166f, 52f, 180f, 46f, paint)
-        canvas.restore()
-
-        paint.style = Paint.Style.FILL
-        paint.textSize = size
-        paint.textAlign = Paint.Align.LEFT
-        val x = w / 2f - paint.measureText(a + b) / 2f
-        val y = top + 170f * s + size * 1.5f
-        paint.color = C_TXT
-        canvas.drawText(a, x, y, paint)
-        paint.color = C_ORANGE
-        canvas.drawText(b, x + paint.measureText(a), y, paint)
+        c.drawPath(path, paint)
+        box(c, 52f, 22f, 148f, 35f, 6f, C_DARK)
+        box(c, 52f, 147f, 148f, 160f, 6f, C_DARK)
+        c.restore()
     }
 }
 
@@ -314,6 +316,7 @@ object LimitsUi {
             c.addView(arrow, LinearLayout.LayoutParams(a.WRAP, a.WRAP))
         }
         c.setOnClickListener { onClick() }
+        pressEffect(c)
         return c
     }
 
@@ -432,6 +435,7 @@ object LimitsUi {
         add.setTextColor(C_ORANGE)
         add.background = a.rounded(Color.parseColor("#FDE9DD"), 22)
         add.setOnClickListener { pickApp(a) }
+        pressEffect(add)
         lc.addView(add, LinearLayout.LayoutParams(a.MATCH, a.dp(48)))
         col.addView(lc)
         col.addView(gap(a))
@@ -441,6 +445,7 @@ object LimitsUi {
             a.toast("Week Lock is coming in a later update")
         })
         col.addView(gap(a, 16))
+        staggerIn(col)
         return sv
     }
 
@@ -491,6 +496,7 @@ object LimitsUi {
         row.addView(arrow, LinearLayout.LayoutParams(a.WRAP, a.WRAP))
 
         row.setOnClickListener { editLimit(a, pkg, false) }
+        pressEffect(row)
         return row
     }
 
