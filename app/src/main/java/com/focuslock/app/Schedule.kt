@@ -10,8 +10,10 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.net.Uri
 import android.os.SystemClock
-import android.provider.Settings
+import android.provider.AlarmClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -25,23 +27,47 @@ import java.util.Calendar
 object Schedule {
     private fun p(c: Context) = c.getSharedPreferences("focus", Context.MODE_PRIVATE)
 
-    // ---------- Study First: roz pehle study apps X minute, phir baaki apps ----------
+    // ---------- Study First: chune hue (locked) apps tab tak band jab tak ek poora session na ho ----------
     fun studyOn(c: Context) = p(c).getBoolean("sch_study_on", false)
     fun setStudyOn(c: Context, v: Boolean) { p(c).edit().putBoolean("sch_study_on", v).apply() }
-    fun studyMin(c: Context) = p(c).getInt("sch_study_min", 30)
-    fun setStudyMin(c: Context, v: Int) { p(c).edit().putInt("sch_study_min", v).apply() }
-    fun studyApps(c: Context): Set<String> = HashSet(p(c).getStringSet("sch_study_apps", emptySet()) ?: emptySet())
-    fun setStudyApps(c: Context, v: Set<String>) { p(c).edit().putStringSet("sch_study_apps", HashSet(v)).apply() }
 
-    // ---------- Sleep Lock ----------
+    /** Kitne minute ka session poora karna hai (default 1 ghanta). */
+    fun studyMin(c: Context) = p(c).getInt("sch_unlock_min", 60)
+    fun setStudyMin(c: Context, v: Int) { p(c).edit().putInt("sch_unlock_min", v).apply() }
+
+    /** Locked apps (YouTube, Instagram ...). */
+    fun studyApps(c: Context): Set<String> = HashSet(p(c).getStringSet("sch_lock_apps", emptySet()) ?: emptySet())
+    fun setStudyApps(c: Context, v: Set<String>) { p(c).edit().putStringSet("sch_lock_apps", HashSet(v)).apply() }
+
+    // ---------- Sleep Lock: sone se uthne tak sab band, sirf allowed apps + phone + camera chalenge ----------
     fun sleepOn(c: Context) = p(c).getBoolean("sch_sleep_on", false)
     fun setSleepOn(c: Context, v: Boolean) { p(c).edit().putBoolean("sch_sleep_on", v).apply() }
     fun sleepStart(c: Context) = p(c).getInt("sch_sleep_start", 22 * 60)
     fun setSleepStart(c: Context, v: Int) { p(c).edit().putInt("sch_sleep_start", v).apply() }
     fun sleepEnd(c: Context) = p(c).getInt("sch_sleep_end", 6 * 60)
     fun setSleepEnd(c: Context, v: Int) { p(c).edit().putInt("sch_sleep_end", v).apply() }
-    fun sleepApps(c: Context): Set<String> = HashSet(p(c).getStringSet("sch_sleep_apps", emptySet()) ?: emptySet())
-    fun setSleepApps(c: Context, v: Set<String>) { p(c).edit().putStringSet("sch_sleep_apps", HashSet(v)).apply() }
+
+    /** Sleep time par chalne wale (allowed) apps. Pehli baar: Clock/Alarm aur Messages. */
+    fun sleepApps(c: Context): Set<String> {
+        val saved = p(c).getStringSet("sch_sleep_allow", null)
+        return if (saved != null) HashSet(saved) else defaultSleepAllow(c)
+    }
+    fun setSleepApps(c: Context, v: Set<String>) { p(c).edit().putStringSet("sch_sleep_allow", HashSet(v)).apply() }
+
+    private fun defaultSleepAllow(c: Context): Set<String> {
+        val out = HashSet<String>()
+        val intents = listOf(
+            Intent(AlarmClock.ACTION_SHOW_ALARMS),
+            Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:"))
+        )
+        for (i in intents) {
+            try {
+                for (r in c.packageManager.queryIntentActivities(i, 0)) out.add(r.activityInfo.packageName)
+            } catch (e: Exception) {
+            }
+        }
+        return out
+    }
 
     fun anyOn(c: Context) = studyOn(c) || sleepOn(c)
 
@@ -58,31 +84,57 @@ object Schedule {
     private fun installed(c: Context, pkg: String): Boolean =
         try { c.packageManager.getApplicationInfo(pkg, 0); true } catch (e: Exception) { false }
 
-    /** Aaj study apps par kitne minute hue (sab study apps mila kar). */
-    fun studiedMin(c: Context): Int {
-        var total = 0L
-        for (v in Limits.usedToday(c, studyApps(c)).values) total += v
-        return (total / 60_000L).toInt()
+    private fun dayKey(ms: Long): Int {
+        val cal = Calendar.getInstance()
+        cal.timeInMillis = ms
+        return cal.get(Calendar.YEAR) * 1000 + cal.get(Calendar.DAY_OF_YEAR)
     }
 
-    /** Study First abhi baaki apps rok raha hai? Setup adhoora ho to kuch block nahi hota. */
+    /**
+     * Agar abhi ka (ya abhi poora hua) session kaafi lamba tha aur timer poora ho gaya,
+     * to aaj ke liye Study First unlock. Beech me chhodne par kuch nahi.
+     */
+    fun settle(c: Context) {
+        val until = Store.until(c)
+        if (until <= 0L) return
+        if (System.currentTimeMillis() < until) return
+        if (Store.sessionMinutes(c) >= studyMin(c)) {
+            p(c).edit().putInt("sch_done_day", dayKey(until)).apply()
+        }
+    }
+
+    fun studyDoneToday(c: Context): Boolean {
+        settle(c)
+        return p(c).getInt("sch_done_day", 0) == dayKey(System.currentTimeMillis())
+    }
+
+    /** Chalte hue session ke kitne minute ho chuke (progress dikhane ke liye). */
+    fun studiedMin(c: Context): Int {
+        if (!Store.sessionOn(c)) return 0
+        val total = Store.sessionMinutes(c) * 60_000L
+        val left = (Store.until(c) - System.currentTimeMillis()).coerceAtLeast(0L)
+        return ((total - left) / 60_000L).toInt().coerceIn(0, studyMin(c))
+    }
+
+    /** Study First abhi locked apps rok raha hai? Setup adhoora ho to kuch block nahi hota. */
     fun studyPending(c: Context): Boolean {
-        if (!studyOn(c) || !Limits.hasAccess(c)) return false
+        if (!studyOn(c)) return false
         if (studyApps(c).none { installed(c, it) }) return false
-        return studiedMin(c) < studyMin(c)
+        return !studyDoneToday(c)
     }
 
     /** Is app ko abhi band karna hai to message, warna null. */
     fun blockMessage(c: Context, pkg: String): String? {
         if (pkg == "com.android.settings") return null
-        if (sleepingNow(c) && pkg in sleepApps(c)) return "Sleep Lock is ON"
-        // Focus session ke dauran Bag ke rules chalte hain, Study First nahi
-        if (Store.sessionOn(c) || pkg in studyApps(c) || pkg in Store.soundApps(c)) return null
+        // Focus session chal raha ho to Bag ke rules chalte hain, session beech me nahi kategi
+        if (Store.sessionOn(c)) return null
         // Sirf wahi apps jo app drawer mein dikhte hain (system popups ko nahi chhedna)
-        if (!studyOn(c) || c.packageManager.getLaunchIntentForPackage(pkg) == null) return null
-        if (!studyPending(c)) return null
-        val left = studyMin(c) - studiedMin(c)
-        return "Study first: ${Limits.fmtMin(left)} left"
+        if (c.packageManager.getLaunchIntentForPackage(pkg) == null) return null
+        if (sleepingNow(c) && pkg !in sleepApps(c)) return "Sleep Lock is ON"
+        if (studyOn(c) && pkg in studyApps(c) && studyPending(c)) {
+            return "Finish a ${Limits.fmtMin(studyMin(c))} session to unlock"
+        }
+        return null
     }
 }
 
@@ -307,6 +359,8 @@ fun pressEffect(v: View) {
 
 /** Schedule sub-tab: sirf do cards. */
 object ScheduleUi {
+    private var cur: AlertDialog? = null
+
     private fun locked(a: MainActivity): Boolean {
         if (Store.sessionOn(a) && Store.strict(a)) {
             a.toast("Strict mode is ON, can't change right now")
@@ -358,14 +412,19 @@ object ScheduleUi {
         col.orientation = LinearLayout.VERTICAL
 
         val on = Schedule.studyOn(a)
+        val need = Limits.fmtMin(Schedule.studyMin(a))
         val studySub = if (!on) {
-            "Open study apps before other apps"
-        } else if (!Limits.hasAccess(a)) {
-            "Usage access needed, tap to fix"
-        } else if (Schedule.studyPending(a)) {
-            "${Limits.fmtMin(Schedule.studiedMin(a))} / ${Limits.fmtMin(Schedule.studyMin(a))} studied today"
+            "Locked apps open after one $need session"
+        } else if (Schedule.studyDoneToday(a)) {
+            "Done for today, apps unlocked"
+        } else if (Store.sessionOn(a)) {
+            if (Store.sessionMinutes(a) >= Schedule.studyMin(a)) {
+                "${Limits.fmtMin(Schedule.studiedMin(a))} / $need done"
+            } else {
+                "This session is shorter than $need"
+            }
         } else {
-            "Done for today, all apps open"
+            "Finish a $need session to unlock"
         }
         val sw = SwitchView(a, on)
         sw.layoutParams = LinearLayout.LayoutParams(a.dp(54), a.dp(30))
@@ -386,7 +445,7 @@ object ScheduleUi {
         val sleepSub = if (Schedule.sleepOn(a)) {
             "On · ${clock(Schedule.sleepStart(a))} to ${clock(Schedule.sleepEnd(a))}"
         } else {
-            "Block selected apps during sleep time"
+            "Lock everything while you sleep"
         }
         val arrow = text(a, "›", 28f, C_DARK, false)
         val lp = LinearLayout.LayoutParams(a.MATCH, a.WRAP)
@@ -398,20 +457,94 @@ object ScheduleUi {
         return col
     }
 
-    /** ON karne se pehle: study apps chune hon aur Usage access + Accessibility ON ho. */
+    // ---------- Popup ke chhote parts ----------
+
+    /** Chhota rounded box: upar label, neeche badi value. Dabane par onClick. */
+    private fun row(a: MainActivity, label: String, value: String, size: Float, onClick: () -> Unit): View {
+        val r = LinearLayout(a)
+        r.orientation = LinearLayout.VERTICAL
+        r.background = a.rounded((C_ORANGE and 0x00FFFFFF) or 0x1F000000, 18)
+        r.setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(12))
+        r.addView(text(a, label, 12f, a.C_DIMTXT, false))
+        r.addView(text(a, value, size, C_TXT, true))
+        r.setOnClickListener { onClick() }
+        pressEffect(r)
+        return r
+    }
+
+    private fun button(a: MainActivity, label: String, bg: Int, fg: Int, onClick: () -> Unit): TextView {
+        val b = text(a, label, 16f, fg, true)
+        b.gravity = Gravity.CENTER
+        b.background = a.rounded(bg, 20)
+        b.setPadding(0, a.dp(14), 0, a.dp(14))
+        b.setOnClickListener { onClick() }
+        pressEffect(b)
+        return b
+    }
+
+    /** Dono popups ka common dhancha: title + ON/OFF tag, beech me rows, neeche Close aur action button. */
+    private fun sheet(a: MainActivity, title: String, on: Boolean, body: List<View>, action: String, onAction: () -> Unit) {
+        val root = LinearLayout(a)
+        root.orientation = LinearLayout.VERTICAL
+        root.background = a.rounded(C_CARD, 28)
+        root.setPadding(a.dp(22), a.dp(22), a.dp(22), a.dp(20))
+        root.minimumWidth = a.dp(340)
+
+        val head = LinearLayout(a)
+        head.orientation = LinearLayout.HORIZONTAL
+        head.gravity = Gravity.CENTER_VERTICAL
+        head.addView(text(a, title, 22f, C_TXT, true), LinearLayout.LayoutParams(0, a.WRAP, 1f))
+        val tag = text(a, if (on) "ON" else "OFF", 13f, if (on) Color.WHITE else a.C_DIMTXT, true)
+        tag.setPadding(a.dp(12), a.dp(5), a.dp(12), a.dp(5))
+        tag.background = a.rounded(if (on) C_ORANGE else C_LINE, 14)
+        head.addView(tag)
+        root.addView(head)
+
+        for (v in body) {
+            val lp = LinearLayout.LayoutParams(a.MATCH, a.WRAP)
+            lp.topMargin = a.dp(12)
+            root.addView(v, lp)
+        }
+
+        val btns = LinearLayout(a)
+        btns.orientation = LinearLayout.HORIZONTAL
+        val l = LinearLayout.LayoutParams(0, a.WRAP, 1f)
+        l.rightMargin = a.dp(6)
+        val r = LinearLayout.LayoutParams(0, a.WRAP, 1f)
+        r.leftMargin = a.dp(6)
+        btns.addView(button(a, "Close", C_LINE, C_TXT) { cur?.dismiss() }, l)
+        btns.addView(button(a, action, C_ORANGE, Color.WHITE) {
+            cur?.dismiss()
+            onAction()
+        }, r)
+        val blp = LinearLayout.LayoutParams(a.MATCH, a.WRAP)
+        blp.topMargin = a.dp(18)
+        root.addView(btns, blp)
+
+        val dlg = AlertDialog.Builder(a).setView(root).create()
+        dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        cur = dlg
+        dlg.show()
+    }
+
+    /** "YouTube, Instagram +2" jaisa chhota summary. */
+    private fun appNames(a: MainActivity, set: Set<String>): String {
+        val pm = a.packageManager
+        val names = set.mapNotNull {
+            try { pm.getApplicationLabel(pm.getApplicationInfo(it, 0)).toString() } catch (e: Exception) { null }
+        }.sorted()
+        if (names.isEmpty()) return "None"
+        return if (names.size <= 3) names.joinToString(", ") else names.take(3).joinToString(", ") + " +" + (names.size - 3)
+    }
+
+    // ---------- Study First ----------
+
+    /** ON karne se pehle: locked apps chune hon aur Accessibility ON ho. */
     private fun turnStudyOn(a: MainActivity) {
         if (Schedule.studyApps(a).isEmpty()) {
-            pickApps(a, "Study apps", Schedule.studyApps(a)) {
+            pickApps(a, "Apps to lock", Schedule.studyApps(a), { }) {
                 Schedule.setStudyApps(a, it)
                 if (it.isNotEmpty()) turnStudyOn(a)
-            }
-            return
-        }
-        if (!Limits.hasAccess(a)) {
-            a.toast("Allow Usage access for FocusLock, then turn this on")
-            try {
-                a.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-            } catch (e: Exception) {
             }
             return
         }
@@ -424,91 +557,110 @@ object ScheduleUi {
     }
 
     private fun studyDialog(a: MainActivity) {
-        val items = arrayOf(
-            "Study apps (${Schedule.studyApps(a).size})",
-            "Study time: ${Limits.fmtMin(Schedule.studyMin(a))}",
-            if (Schedule.studyOn(a)) "Turn off" else "Turn on"
-        )
-        AlertDialog.Builder(a)
-            .setTitle("Study First")
-            .setItems(items) { _, i ->
-                when (i) {
-                    0 -> pickApps(a, "Study apps", Schedule.studyApps(a)) {
-                        Schedule.setStudyApps(a, it)
-                        a.onLimitsTabChanged()
-                    }
-                    1 -> minutesDialog(a)
-                    else -> if (Schedule.studyOn(a)) {
-                        Schedule.setStudyOn(a, false)
-                        a.onLimitsTabChanged()
-                    } else {
-                        turnStudyOn(a)
-                    }
+        val on = Schedule.studyOn(a)
+        val body = listOf(
+            row(a, "Locked apps", appNames(a, Schedule.studyApps(a)), 18f) {
+                cur?.dismiss()
+                pickApps(a, "Apps to lock", Schedule.studyApps(a), { studyDialog(a) }) {
+                    Schedule.setStudyApps(a, it)
+                    a.onLimitsTabChanged()
+                    studyDialog(a)
                 }
+            },
+            row(a, "Unlock after", Limits.fmtMin(Schedule.studyMin(a)) + " session", 20f) {
+                cur?.dismiss()
+                minutesDialog(a)
+            },
+            text(a, "These apps stay locked until you finish one full focus session. Quitting midway does not count.", 13f, a.C_DIMTXT, false)
+        )
+        sheet(a, "Study First", on, body, if (on) "Turn off" else "Turn on") {
+            if (on) {
+                Schedule.setStudyOn(a, false)
+                a.onLimitsTabChanged()
+            } else {
+                turnStudyOn(a)
             }
-            .setNegativeButton("Close", null)
-            .show()
+        }
     }
 
     private fun minutesDialog(a: MainActivity) {
-        val values = intArrayOf(15, 30, 45, 60, 90, 120)
+        val values = intArrayOf(30, 45, 60, 90, 120)
         val names = Array(values.size) { Limits.fmtMin(values[it]) }
         AlertDialog.Builder(a)
-            .setTitle("Study time before other apps")
+            .setTitle("Session needed to unlock")
             .setSingleChoiceItems(names, values.indexOf(Schedule.studyMin(a))) { d, i ->
                 Schedule.setStudyMin(a, values[i])
                 d.dismiss()
                 a.onLimitsTabChanged()
+                studyDialog(a)
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Cancel") { _, _ -> studyDialog(a) }
             .show()
     }
+
+    // ---------- Sleep Lock ----------
 
     private fun sleepDialog(a: MainActivity) {
-        val items = arrayOf(
-            "Sleep time: ${clock(Schedule.sleepStart(a))}",
-            "Wake up time: ${clock(Schedule.sleepEnd(a))}",
-            "Blocked apps (${Schedule.sleepApps(a).size})"
-        )
         val on = Schedule.sleepOn(a)
-        AlertDialog.Builder(a)
-            .setTitle("Sleep Lock: " + if (on) "ON" else "OFF")
-            .setItems(items) { _, i ->
-                when (i) {
-                    0 -> pickTime(a, Schedule.sleepStart(a)) { Schedule.setSleepStart(a, it) }
-                    1 -> pickTime(a, Schedule.sleepEnd(a)) { Schedule.setSleepEnd(a, it) }
-                    else -> pickApps(a, "Blocked at night", Schedule.sleepApps(a)) {
-                        Schedule.setSleepApps(a, it)
-                        a.onLimitsTabChanged()
-                        sleepDialog(a)
-                    }
-                }
-            }
-            .setPositiveButton(if (on) "Turn off" else "Turn on") { _, _ ->
-                if (!on && Schedule.sleepApps(a).isEmpty()) {
-                    a.toast("Choose apps to block first")
-                    sleepDialog(a)
-                } else if (!on && !a.accEnabled()) {
-                    a.toast("Turn Accessibility ON first")
-                } else {
-                    Schedule.setSleepOn(a, !on)
+        val s = Schedule.sleepStart(a)
+        val e = Schedule.sleepEnd(a)
+
+        val pair = LinearLayout(a)
+        pair.orientation = LinearLayout.HORIZONTAL
+        val l = LinearLayout.LayoutParams(0, a.WRAP, 1f)
+        l.rightMargin = a.dp(6)
+        val r = LinearLayout.LayoutParams(0, a.WRAP, 1f)
+        r.leftMargin = a.dp(6)
+        pair.addView(row(a, "Sleep", clock(s), 24f) {
+            cur?.dismiss()
+            pickTime(a, s) { Schedule.setSleepStart(a, it) }
+        }, l)
+        pair.addView(row(a, "Wake up", clock(e), 24f) {
+            cur?.dismiss()
+            pickTime(a, e) { Schedule.setSleepEnd(a, it) }
+        }, r)
+
+        val total = (e - s + 1440) % 1440
+        val totalTxt = "${total / 60}h" + (if (total % 60 != 0) " ${total % 60}m" else "") + " of sleep"
+
+        val body = listOf(
+            pair,
+            text(a, totalTxt, 14f, a.C_DIMTXT, false),
+            row(a, "Allowed apps", appNames(a, Schedule.sleepApps(a)), 18f) {
+                cur?.dismiss()
+                pickApps(a, "Allowed at night", Schedule.sleepApps(a), { sleepDialog(a) }) {
+                    Schedule.setSleepApps(a, it)
                     a.onLimitsTabChanged()
+                    sleepDialog(a)
                 }
+            },
+            text(a, "Everything else is locked from sleep time until wake up. Phone and Camera always work.", 13f, a.C_DIMTXT, false)
+        )
+        sheet(a, "Sleep Lock", on, body, if (on) "Turn off" else "Turn on") {
+            if (on) {
+                Schedule.setSleepOn(a, false)
+                a.onLimitsTabChanged()
+            } else if (!a.accEnabled()) {
+                a.toast("Turn Accessibility ON first")
+            } else {
+                Schedule.setSleepOn(a, true)
+                a.onLimitsTabChanged()
             }
-            .setNegativeButton("Close", null)
-            .show()
+        }
     }
 
-    private fun pickTime(a: MainActivity, cur: Int, save: (Int) -> Unit) {
-        TimePickerDialog(a, { _, h, m ->
+    private fun pickTime(a: MainActivity, start: Int, save: (Int) -> Unit) {
+        val d = TimePickerDialog(a, { _, h, m ->
             save(h * 60 + m)
             a.onLimitsTabChanged()
             sleepDialog(a)
-        }, cur / 60, cur % 60, true).show()
+        }, start / 60, start % 60, true)
+        d.setOnCancelListener { sleepDialog(a) }
+        d.show()
     }
 
     /** Ek saath kai apps chunne wali list (chune hue upar). */
-    private fun pickApps(a: MainActivity, title: String, have: Set<String>, save: (Set<String>) -> Unit) {
+    private fun pickApps(a: MainActivity, title: String, have: Set<String>, back: () -> Unit, save: (Set<String>) -> Unit) {
         val pm = a.packageManager
         val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val apps = pm.queryIntentActivities(i, 0)
@@ -524,7 +676,7 @@ object ScheduleUi {
             .setPositiveButton("Save") { _, _ ->
                 save(apps.indices.filter { checked[it] }.map { apps[it].second }.toSet())
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton("Cancel") { _, _ -> back() }
             .show()
     }
 }
