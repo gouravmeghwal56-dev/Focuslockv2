@@ -116,6 +116,8 @@ object Store {
     fun startSession(c: Context, minutes: Long) {
         // Pichla session poora hua tha to uska reward pehle de do
         Limits.settleReward(c)
+        // Pichla session poora hua tha to Study First unlock ginti me le lo
+        Schedule.settle(c)
         p(c).edit()
             .putLong("until", System.currentTimeMillis() + minutes * 60_000L)
             .putInt("sess_min", minutes.toInt())
@@ -126,6 +128,8 @@ object Store {
     fun stopSession(c: Context) {
         // Timer poora ho chuka ho to reward milega, beech me exit kiya to nahi
         Limits.settleReward(c)
+        // Timer poora ho chuka ho to Study First aaj ke liye unlock, beech me exit kiya to nahi
+        Schedule.settle(c)
         p(c).edit().putLong("until", 0L).apply()
     }
 
