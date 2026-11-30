@@ -6,6 +6,15 @@ plugins {
 android {
     namespace = "com.focuslock.app"
     compileSdk = 34
+    // Har build me same signing key, taki naya APK purani app ke upar install ho jaye (data/streak safe rahe)
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
     defaultConfig {
         applicationId = "com.focuslock.app"
         minSdk = 26
