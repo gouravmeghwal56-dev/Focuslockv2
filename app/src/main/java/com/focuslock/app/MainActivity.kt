@@ -90,6 +90,7 @@ class MainActivity : Activity() {
     private lateinit var dots: DotsView
     private lateinit var bagsView: BagsView
     private lateinit var schedView: ScheduleArtView
+    private lateinit var glassView: HourglassArtView
     private lateinit var detoxView: DetoxArtView
     private lateinit var detoxBox: LinearLayout
     private lateinit var leftCard: LinearLayout
@@ -606,6 +607,7 @@ class MainActivity : Activity() {
         pc = PixelClockView(this)
         bagsView = BagsView(this)
         schedView = ScheduleArtView(this)
+        glassView = HourglassArtView(this)
         detoxView = DetoxArtView(this)
         detoxBox = LinearLayout(this)
         detoxBox.orientation = LinearLayout.VERTICAL
@@ -670,6 +672,7 @@ class MainActivity : Activity() {
         content.addView(pc, LinearLayout.LayoutParams(MATCH, 0, 1f))
         content.addView(bagsView, LinearLayout.LayoutParams(MATCH, 0, 1f))
         content.addView(schedView, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        content.addView(glassView, LinearLayout.LayoutParams(MATCH, 0, 1f))
         content.addView(detoxBox, LinearLayout.LayoutParams(MATCH, 0, 1f))
         content.addView(controls, LinearLayout.LayoutParams(MATCH, WRAP))
         content.addView(dots, LinearLayout.LayoutParams(MATCH, dp(30)))
@@ -805,16 +808,17 @@ class MainActivity : Activity() {
     private fun updateLeft() {
         leftCard.visibility = if (tab == 3) View.GONE else View.VISIBLE
         val onSchedule = tab == 2 && LimitsUi.subTab == 0
-        pc.visibility = if (tab == 1 || tab == 4 || onSchedule) View.GONE else View.VISIBLE
+        pc.visibility = if (tab == 1 || tab == 2 || tab == 4) View.GONE else View.VISIBLE
+        glassView.visibility = if (tab == 2 && !onSchedule) View.VISIBLE else View.GONE
         schedView.visibility = if (onSchedule) View.VISIBLE else View.GONE
         detoxBox.visibility = if (tab == 4) View.VISIBLE else View.GONE
         leftCard.background = if (tab != 4 && Art.get(this, "bg") != null) null else rounded(if (tab == 4) C_DXLEFT else C_CARD, 28)
         bagsView.visibility = if (tab == 1) View.VISIBLE else View.GONE
         dots.visibility = if (tab == 3) View.VISIBLE else View.GONE
         controls.visibility = if (tab == 0) View.VISIBLE else View.GONE
-        scene.visibility = if (tab == 0 || onSchedule) View.VISIBLE else View.GONE
+        scene.visibility = if (tab == 0 || tab == 2) View.VISIBLE else View.GONE
         caption.visibility = if (tab == 3) View.VISIBLE else View.GONE
-        pillRow.visibility = if (tab == 1 || (tab == 2 && LimitsUi.subTab == 0) || tab == 4) View.GONE else View.VISIBLE
+        pillRow.visibility = if (tab == 1 || tab == 2 || tab == 4) View.GONE else View.VISIBLE
         pillIcon.kind = tabKinds[tab]
         pillIcon.invalidate()
         pillText.text = tabNames[tab]
@@ -843,14 +847,9 @@ class MainActivity : Activity() {
                 bagsView.active = bagSel
             }
             2 -> {
-                if (LimitsUi.subTab == 1) {
-                    // Limits: left side par aaj ka total usage (limit wale apps ka)
-                    pc.show(LimitsUi.totalUsedMin(this), C_ORANGE)
-                    pillText.text = "Used Today"
-                } else {
-                    scene.progress = 0.3f
-                    schedView.invalidate()
-                }
+                scene.progress = 0.3f
+                schedView.invalidate()
+                glassView.invalidate()
             }
             4 -> {
             }
