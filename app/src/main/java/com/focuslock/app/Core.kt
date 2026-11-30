@@ -166,27 +166,8 @@ object Store {
     fun rtOn(c: Context, r: Int) = p(c).getBoolean("rt${r}_on", false)
     fun setRtOn(c: Context, r: Int, v: Boolean) { p(c).edit().putBoolean("rt${r}_on", v).apply() }
 
-    fun inSchedule(c: Context): Boolean {
-        val cal = Calendar.getInstance()
-        val now = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-        val dow = cal.get(Calendar.DAY_OF_WEEK) - 1
-        val prev = (dow + 6) % 7
-        for (r in 0..2) {
-            if (!rtOn(c, r)) continue
-            val mask = rtDays(c, r)
-            val s = rtStart(c, r)
-            val e = rtEnd(c, r)
-            if (s == e) continue
-            val today = ((mask shr dow) and 1) == 1
-            val yesterday = ((mask shr prev) and 1) == 1
-            if (s < e) {
-                if (today && now >= s && now < e) return true
-            } else {
-                if ((today && now >= s) || (yesterday && now < e)) return true
-            }
-        }
-        return false
-    }
+    // Purane routines hata diye gaye: ab Schedule.kt mein Study First aur Sleep Lock hain
+    fun inSchedule(c: Context): Boolean = false
 
     // ---------- Stats ----------
     private fun dayKey(y: Int, m: Int, d: Int) = String.format("min_%04d%02d%02d", y, m + 1, d)
@@ -205,8 +186,6 @@ object Store {
         p(c).edit().putInt(k, p(c).getInt(k, 0) + 1).apply()
     }
     fun daySessions(c: Context, y: Int, m: Int, d: Int): Int = p(c).getInt(sesKey(y, m, d), 0)
-
-    fun anyRoutineOn(c: Context) = (0..2).any { rtOn(c, it) }
 
     fun active(c: Context) = sessionOn(c) || inSchedule(c)
 }
@@ -263,8 +242,9 @@ class BlockService : AccessibilityService() {
         checkLimit(pkg)
         if (e?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         if (pkg == packageName || pkg in alwaysOk) return
-        if (!Store.active(this)) return
         if (pkg in emergency) return
+        if (checkSchedule(pkg)) return
+        if (!Store.active(this)) return
         // Session chal raha ho aur home screen aaye to wapas black focus screen pe bhej do
         if (pkg == homePkg()) {
             val t = System.currentTimeMillis()
@@ -315,6 +295,33 @@ class BlockService : AccessibilityService() {
             }, 450L)
         } else {
             performGlobalAction(GLOBAL_ACTION_HOME)
+        }
+    }
+
+    // ---------- Schedule: Study First aur Sleep Lock ----------
+    private var schAt = 0L
+
+    private fun checkSchedule(pkg: String): Boolean {
+        if (!Schedule.anyOn(this) || pkg == homePkg() || pkg == imePkg()) return false
+        val msg = Schedule.blockMessage(this, pkg) ?: return false
+        val now = SystemClock.uptimeMillis()
+        if (now - schAt > 800L) {
+            schAt = now
+            performGlobalAction(GLOBAL_ACTION_HOME)
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+        return true
+    }
+
+    // App pehle se khula ho aur sleep time shuru ho jaye, isliye har 20 sec check
+    private val schPoll = object : Runnable {
+        override fun run() {
+            val cur = try { rootInActiveWindow?.packageName?.toString() } catch (e: Exception) { null }
+            if (cur != null && Schedule.sleepingNow(this@BlockService) &&
+                cur != packageName && cur !in alwaysOk && cur !in emergency) {
+                checkSchedule(cur)
+            }
+            handler.postDelayed(this, 20_000L)
         }
     }
 
@@ -721,11 +728,14 @@ class BlockService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         Notif.cancelSetup(this)
+        handler.removeCallbacks(schPoll)
+        handler.postDelayed(schPoll, 20_000L)
     }
 
     // User ne Accessibility band kar di: agar kuch enforce hona tha to reminder bhejo
     override fun onUnbind(intent: Intent?): Boolean {
-        if (Store.sessionOn(this) || Store.detoxShorts(this) || Store.detoxReels(this) || Store.anyRoutineOn(this)) {
+        handler.removeCallbacks(schPoll)
+        if (Store.sessionOn(this) || Store.detoxShorts(this) || Store.detoxReels(this) || Schedule.anyOn(this)) {
             Notif.showAccessibilityNeeded(this)
         }
         return super.onUnbind(intent)
