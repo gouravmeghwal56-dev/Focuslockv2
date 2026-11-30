@@ -14,6 +14,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Prepare signing key
+        run: base64 -d app/debug.keystore.b64 > app/debug.keystore
       - name: Build debug APK
         run: gradle assembleDebug --console=plain -Dorg.gradle.jvmargs=-Xmx2g
       - uses: actions/upload-artifact@v4
