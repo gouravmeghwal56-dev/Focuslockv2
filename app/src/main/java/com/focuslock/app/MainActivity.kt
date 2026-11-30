@@ -224,6 +224,39 @@ class MainActivity : Activity() {
             .any { it.resolveInfo.serviceInfo.packageName == packageName }
     }
 
+    /** FocusLock ka App info page (yahin 3 dots me "Allow restricted settings" milta hai). */
+    fun openAppInfo() {
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        } catch (e: Exception) {
+            toast("Open Settings > Apps > FocusLock")
+        }
+    }
+
+    /**
+     * Accessibility OFF ho to: orange card (Accessibility settings kholta hai) +
+     * Android 13+ par "Toggle greyed out?" guide card jo seedha App info kholta hai.
+     * Accessibility ON hote hi dono card hat jate hain.
+     */
+    private fun accCards(col: LinearLayout) {
+        if (accEnabled()) return
+        val b = tile("Accessibility OFF  \u00B7  tap to turn ON", false) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        b.textSize = 14f
+        b.setTextColor(Color.WHITE)
+        b.background = rounded(C_ORANGE, 16)
+        col.addView(b, lpV(dp(52)))
+        if (Build.VERSION.SDK_INT >= 33) {
+            val g = tile("Toggle greyed out?  \u00B7  tap, then 3 dots > Allow restricted settings", false) {
+                toast("In App info: tap the 3 dots (top right) > Allow restricted settings. Then turn Accessibility ON.")
+                openAppInfo()
+            }
+            g.textSize = 12f
+            col.addView(g, lpV(dp(52)))
+        }
+    }
+
     private fun loadApps() {
         val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         allApps = packageManager.queryIntentActivities(i, 0)
@@ -1123,15 +1156,7 @@ class MainActivity : Activity() {
 
     private fun timerPage(): View {
         val col = vbox()
-        if (!accEnabled()) {
-            val b = tile("Accessibility OFF  \u00B7  tap to turn ON", false) {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
-            b.textSize = 14f
-            b.setTextColor(Color.WHITE)
-            b.background = rounded(C_ORANGE, 16)
-            col.addView(b, lpV(dp(52)))
-        }
+        accCards(col)
 
         val a = durTile(15, "15", "Minutes")
         val b = durTile(45, "45", "Minutes")
@@ -1791,15 +1816,7 @@ class MainActivity : Activity() {
 
     private fun detoxPage(): View {
         val col = vbox()
-        if (!accEnabled()) {
-            val b = tile("Accessibility OFF  \u00B7  tap to turn ON", false) {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
-            b.textSize = 14f
-            b.setTextColor(Color.WHITE)
-            b.background = rounded(C_ORANGE, 16)
-            col.addView(b, lpV(dp(52)))
-        }
+        accCards(col)
 
         // header: Block Doomscrolling
         val head = LinearLayout(this)
