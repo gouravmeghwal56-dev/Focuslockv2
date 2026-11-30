@@ -67,12 +67,9 @@ class MainActivity : Activity() {
     private var tab = 0
     private var durMin = 180
     private var bagSel = 0
-    private var rtSel = 0
     private var lastRunning = false
     private var isWide = true
     private lateinit var pillRow: LinearLayout
-    private var rtStatusTv: TextView? = null
-    private val rtTimeTvs = arrayOfNulls<TextView>(3)
 
     // focus (black) screen
     private var focus: FocusScreen? = null
@@ -92,6 +89,7 @@ class MainActivity : Activity() {
     private lateinit var pc: PixelClockView
     private lateinit var dots: DotsView
     private lateinit var bagsView: BagsView
+    private lateinit var schedView: ScheduleArtView
     private lateinit var detoxView: DetoxArtView
     private lateinit var detoxBox: LinearLayout
     private lateinit var leftCard: LinearLayout
@@ -607,6 +605,7 @@ class MainActivity : Activity() {
 
         pc = PixelClockView(this)
         bagsView = BagsView(this)
+        schedView = ScheduleArtView(this)
         detoxView = DetoxArtView(this)
         detoxBox = LinearLayout(this)
         detoxBox.orientation = LinearLayout.VERTICAL
@@ -670,6 +669,7 @@ class MainActivity : Activity() {
 
         content.addView(pc, LinearLayout.LayoutParams(MATCH, 0, 1f))
         content.addView(bagsView, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        content.addView(schedView, LinearLayout.LayoutParams(MATCH, 0, 1f))
         content.addView(detoxBox, LinearLayout.LayoutParams(MATCH, 0, 1f))
         content.addView(controls, LinearLayout.LayoutParams(MATCH, WRAP))
         content.addView(dots, LinearLayout.LayoutParams(MATCH, dp(30)))
@@ -804,13 +804,15 @@ class MainActivity : Activity() {
 
     private fun updateLeft() {
         leftCard.visibility = if (tab == 3) View.GONE else View.VISIBLE
-        pc.visibility = if (tab == 1 || tab == 4) View.GONE else View.VISIBLE
+        val onSchedule = tab == 2 && LimitsUi.subTab == 0
+        pc.visibility = if (tab == 1 || tab == 4 || onSchedule) View.GONE else View.VISIBLE
+        schedView.visibility = if (onSchedule) View.VISIBLE else View.GONE
         detoxBox.visibility = if (tab == 4) View.VISIBLE else View.GONE
         leftCard.background = if (tab != 4 && Art.get(this, "bg") != null) null else rounded(if (tab == 4) C_DXLEFT else C_CARD, 28)
         bagsView.visibility = if (tab == 1) View.VISIBLE else View.GONE
         dots.visibility = if (tab == 3) View.VISIBLE else View.GONE
         controls.visibility = if (tab == 0) View.VISIBLE else View.GONE
-        scene.visibility = if (tab == 0) View.VISIBLE else View.GONE
+        scene.visibility = if (tab == 0 || onSchedule) View.VISIBLE else View.GONE
         caption.visibility = if (tab == 3) View.VISIBLE else View.GONE
         pillRow.visibility = if (tab == 1 || (tab == 2 && LimitsUi.subTab == 0) || tab == 4) View.GONE else View.VISIBLE
         pillIcon.kind = tabKinds[tab]
@@ -846,12 +848,8 @@ class MainActivity : Activity() {
                     pc.show(LimitsUi.totalUsedMin(this), C_ORANGE)
                     pillText.text = "Used Today"
                 } else {
-                    val on = Store.rtOn(this, rtSel)
-                    pc.showPair(
-                        Store.rtStart(this, rtSel), Store.rtEnd(this, rtSel),
-                        if (on) C_ORANGE else C_GRAY,
-                        if (on) C_ORANGE else C_SOFT
-                    )
+                    scene.progress = 0.3f
+                    schedView.invalidate()
                 }
             }
             4 -> {
@@ -1488,190 +1486,6 @@ class MainActivity : Activity() {
             win.setLayout(minOf(dp(560), dm.widthPixels - dp(24)), (dm.heightPixels * 0.82f).toInt())
         }
         dlg.show()
-    }
-
-    // ---------- Page 2: Routines (blockit style) ----------
-    private fun rtDuration(): CharSequence {
-        val on = Store.rtOn(this, rtSel)
-        val d = ((Store.rtEnd(this, rtSel) - Store.rtStart(this, rtSel)) + 1440) % 1440
-        val dur = if (d / 60 == 0) "${d % 60}m" else "${d / 60}h ${d % 60}m"
-        val head = if (on) "On" else "Off"
-        val sb = SpannableStringBuilder(head)
-        sb.setSpan(ForegroundColorSpan(if (on) C_TXT else C_DIMTXT), 0, head.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-        sb.append("  \u00B7  ")
-        val st = sb.length
-        sb.append(dur)
-        sb.setSpan(ForegroundColorSpan(if (on) C_ORANGE else C_SOFT), st, sb.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-        return sb
-    }
-
-    private fun rtCard(i: Int): View {
-        val sel = rtSel == i
-        val on = Store.rtOn(this, i)
-        val card = LinearLayout(this)
-        card.orientation = LinearLayout.VERTICAL
-        card.gravity = Gravity.CENTER
-        card.background = if (sel) rounded(Color.parseColor("#E0DAD9"), 20) else null
-        val top = TextView(this)
-        top.text = "ROUTINE ${i + 1}"
-        top.textSize = 11f
-        top.letterSpacing = 0.15f
-        top.setTextColor(if (sel) C_TXT else C_DIMTXT)
-        top.gravity = Gravity.CENTER
-        val tm = TextView(this)
-        tm.text = fmt(Store.rtStart(this, i))
-        tm.textSize = 24f
-        tm.setTextColor(if (sel) C_TXT else C_DIMTXT)
-        tm.gravity = Gravity.CENTER
-        rtTimeTvs[i] = tm
-        val line = View(this)
-        line.background = rounded(if (on) C_ORANGE else Color.parseColor("#D2CBCA"), 2)
-        card.addView(top, LinearLayout.LayoutParams(WRAP, WRAP))
-        val tl = LinearLayout.LayoutParams(WRAP, WRAP)
-        tl.setMargins(0, dp(6), 0, dp(10))
-        card.addView(tm, tl)
-        card.addView(line, LinearLayout.LayoutParams(dp(56), dp(3)))
-        card.setOnClickListener {
-            if (rtSel != i) {
-                rtSel = i
-                render()
-                updateLeft()
-                pc.assemble()
-            }
-        }
-        return card
-    }
-
-    fun routinesPage(): View {
-        val panel = LinearLayout(this)
-        panel.orientation = LinearLayout.VERTICAL
-        panel.background = rounded(C_TILE, 28)
-        panel.setPadding(dp(10), dp(10), dp(10), dp(10))
-
-        // top: 3 routine cards + lock / on-off column
-        val on = Store.rtOn(this, rtSel)
-        val topRow = LinearLayout(this)
-        topRow.orientation = LinearLayout.HORIZONTAL
-        for (i in 0..2) {
-            val lp = LinearLayout.LayoutParams(0, MATCH, 1f)
-            lp.setMargins(dp(3), 0, dp(3), 0)
-            topRow.addView(rtCard(i), lp)
-        }
-        val side = LinearLayout(this)
-        side.orientation = LinearLayout.VERTICAL
-        val lockBox = FrameLayout(this)
-        val lbg = GradientDrawable()
-        lbg.setColor(Color.TRANSPARENT)
-        lbg.cornerRadius = dp(14).toFloat()
-        lbg.setStroke(dp(1), C_LINE)
-        lockBox.background = lbg
-        val lk = IconView(this, IconView.LOCK)
-        lk.tint = C_DARK
-        val lkp = FrameLayout.LayoutParams(dp(20), dp(22))
-        lkp.gravity = Gravity.CENTER
-        lockBox.addView(lk, lkp)
-        lockBox.setOnClickListener { toast("Coming soon") }
-        val onBox = View(this)
-        onBox.background = rounded(if (on) C_ORANGE else Color.parseColor("#7A706D"), 14)
-        onBox.setOnClickListener {
-            if (locked()) {
-                lockedToast()
-            } else {
-                Store.setRtOn(this, rtSel, !Store.rtOn(this, rtSel))
-                render()
-                updateLeft()
-            }
-        }
-        val sl1 = LinearLayout.LayoutParams(MATCH, 0, 1f)
-        sl1.bottomMargin = dp(4)
-        val sl2 = LinearLayout.LayoutParams(MATCH, 0, 1.3f)
-        sl2.topMargin = dp(4)
-        side.addView(lockBox, sl1)
-        side.addView(onBox, sl2)
-        val sp = LinearLayout.LayoutParams(dp(60), MATCH)
-        sp.setMargins(dp(6), 0, 0, 0)
-        topRow.addView(side, sp)
-        panel.addView(topRow, LinearLayout.LayoutParams(MATCH, 0, 1.7f))
-
-        // days: vertical on/off sliders
-        val names = arrayOf("S", "M", "T", "W", "T", "F", "S")
-        val mask0 = Store.rtDays(this, rtSel)
-        val letters = ArrayList<TextView>()
-        val dayRow = LinearLayout(this)
-        dayRow.orientation = LinearLayout.HORIZONTAL
-        for (d in 0..6) {
-            val dOn = ((mask0 shr d) and 1) == 1
-            val c = LinearLayout(this)
-            c.orientation = LinearLayout.VERTICAL
-            c.gravity = Gravity.CENTER_HORIZONTAL
-            val tv = TextView(this)
-            tv.text = names[d]
-            tv.textSize = 20f
-            tv.typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            tv.gravity = Gravity.CENTER
-            tv.setTextColor(if (dOn) C_TXT else C_DIMTXT)
-            letters.add(tv)
-            val tog = DayToggleView(this, dOn) { nv ->
-                if (locked()) {
-                    lockedToast()
-                    false
-                } else {
-                    val m = Store.rtDays(this, rtSel)
-                    Store.setRtDays(this, rtSel, if (nv) m or (1 shl d) else m and (1 shl d).inv())
-                    letters[d].setTextColor(if (nv) C_TXT else C_DIMTXT)
-                    updateLeft()
-                    true
-                }
-            }
-            c.addView(tv, LinearLayout.LayoutParams(MATCH, dp(40)))
-            c.addView(tog, LinearLayout.LayoutParams(MATCH, 0, 1f))
-            val lp = LinearLayout.LayoutParams(0, MATCH, 1f)
-            lp.setMargins(dp(5), 0, dp(5), 0)
-            dayRow.addView(c, lp)
-        }
-        val dl = LinearLayout.LayoutParams(MATCH, 0, 3.6f)
-        dl.setMargins(0, dp(8), 0, dp(4))
-        panel.addView(dayRow, dl)
-
-        // status: Off · 5h 35m
-        val st = TextView(this)
-        st.gravity = Gravity.CENTER
-        st.textSize = 18f
-        st.text = rtDuration()
-        rtStatusTv = st
-        panel.addView(st, LinearLayout.LayoutParams(MATCH, dp(34)))
-
-        // bottom: start / end rulers
-        fun rulerCol(label: String, start: Boolean): LinearLayout {
-            val box = LinearLayout(this)
-            box.orientation = LinearLayout.VERTICAL
-            val init = if (start) Store.rtStart(this, rtSel) else Store.rtEnd(this, rtSel)
-            val r = HRulerView(this, init) { v ->
-                if (start) Store.setRtStart(this, rtSel, v) else Store.setRtEnd(this, rtSel, v)
-                rtStatusTv?.text = rtDuration()
-                rtTimeTvs[rtSel]?.text = fmt(Store.rtStart(this, rtSel))
-                updateLeft()
-            }
-            r.onBlocked = {
-                if (locked()) {
-                    lockedToast()
-                    true
-                } else {
-                    false
-                }
-            }
-            val lb = TextView(this)
-            lb.text = label
-            lb.textSize = 12f
-            lb.letterSpacing = 0.2f
-            lb.gravity = Gravity.CENTER
-            lb.setTextColor(C_TXT)
-            box.addView(r, LinearLayout.LayoutParams(MATCH, 0, 1f))
-            box.addView(lb, LinearLayout.LayoutParams(MATCH, dp(28)))
-            return box
-        }
-        panel.addView(hrow(rulerCol("START", true), rulerCol("END", false)), LinearLayout.LayoutParams(MATCH, 0, 1.5f))
-        return panel
     }
 
     // ---------- Page 3: Stats ----------
