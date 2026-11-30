@@ -816,7 +816,7 @@ class MainActivity : Activity() {
         bagsView.visibility = if (tab == 1) View.VISIBLE else View.GONE
         dots.visibility = if (tab == 3) View.VISIBLE else View.GONE
         controls.visibility = if (tab == 0) View.VISIBLE else View.GONE
-        scene.visibility = if (tab == 0 || tab == 2) View.VISIBLE else View.GONE
+        scene.visibility = if (tab == 0) View.VISIBLE else View.GONE
         caption.visibility = if (tab == 3) View.VISIBLE else View.GONE
         pillRow.visibility = if (tab == 1 || tab == 2 || tab == 4) View.GONE else View.VISIBLE
         pillIcon.kind = tabKinds[tab]
@@ -847,7 +847,6 @@ class MainActivity : Activity() {
                 bagsView.active = bagSel
             }
             2 -> {
-                scene.progress = 0.3f
                 schedView.invalidate()
                 glassView.invalidate()
             }
