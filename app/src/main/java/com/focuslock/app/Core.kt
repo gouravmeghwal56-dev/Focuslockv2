@@ -114,6 +114,8 @@ object Store {
     fun until(c: Context): Long = p(c).getLong("until", 0L)
     fun sessionMinutes(c: Context) = p(c).getInt("sess_min", 0)
     fun startSession(c: Context, minutes: Long) {
+        // Pichla session poora hua tha to uska reward pehle de do
+        Limits.settleReward(c)
         p(c).edit()
             .putLong("until", System.currentTimeMillis() + minutes * 60_000L)
             .putInt("sess_min", minutes.toInt())
@@ -121,7 +123,11 @@ object Store {
         addMinutes(c, minutes)
         addSession(c)
     }
-    fun stopSession(c: Context) { p(c).edit().putLong("until", 0L).apply() }
+    fun stopSession(c: Context) {
+        // Timer poora ho chuka ho to reward milega, beech me exit kiya to nahi
+        Limits.settleReward(c)
+        p(c).edit().putLong("until", 0L).apply()
+    }
 
     // +15 hold: session ko lamba karta hai (max 24 ghante)
     fun extendSession(c: Context, minutes: Long) {
