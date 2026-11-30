@@ -10,9 +10,13 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
+import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.Calendar
@@ -173,76 +177,131 @@ class SwitchView(ctx: Context, private val on: Boolean) : View(ctx) {
     }
 }
 
-/** Left panel: bada calendar aur neeche quote (Detox page wale font mein). */
-class ScheduleArtView(ctx: Context) : View(ctx) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val rect = RectF()
+/**
+ * Left panel ka animated illustration + do line ka quote (Detox page wale font mein).
+ * Drawing 200 x 170 grid par hoti hai. Sirf screen par dikhne ke waqt animate hota hai.
+ */
+abstract class QuoteArtView(ctx: Context, private val line1: String, private val line2: String) : View(ctx) {
+    protected val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    protected val rect = RectF()
 
-    private fun box(c: Canvas, l: Float, t: Float, r: Float, b: Float, rad: Float, color: Int) {
+    protected fun box(c: Canvas, l: Float, t: Float, r: Float, b: Float, rad: Float, color: Int) {
         paint.style = Paint.Style.FILL
         paint.color = color
         rect.set(l, t, r, b)
         c.drawRoundRect(rect, rad, rad, paint)
     }
 
+    /** Illustration ke neeche halki parchhai. */
+    protected fun shadow(c: Canvas, halfW: Float) {
+        paint.style = Paint.Style.FILL
+        paint.color = 0x14000000
+        rect.set(100f - halfW, 163f, 100f + halfW, 172f)
+        c.drawOval(rect, paint)
+    }
+
+    protected abstract fun drawArt(c: Canvas, now: Long)
+
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
         val dens = resources.displayMetrics.density
-        // Quote ka size Detox page ke QuoteView jaisa
-        val q1 = "Shape Your Day,"
-        val q2 = "Your Way."
         paint.typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
         var size = minOf(w * 0.11f, dens * 32.4f)
         paint.textSize = size
-        val widest = maxOf(paint.measureText(q1), paint.measureText(q2))
+        val widest = maxOf(paint.measureText(line1), paint.measureText(line2))
         if (widest > w * 0.92f) size *= (w * 0.92f) / widest
-        val textH = size * 2.8f
+        val textH = size * 3.2f
 
-        // calendar: 200 x 170 grid, quote ke upar bachi jagah ke hisaab se scale
-        val s = minOf(w / 200f, (height - textH) / 170f)
+        val s = minOf(w / 200f, (height - textH) / 175f) * 0.86f
         if (s <= 0f) return
-        val top = (height - 170f * s - textH) / 2f
+        val top = (height - 175f * s - textH) / 2f
         canvas.save()
         canvas.translate((w - 200f * s) / 2f, top)
         canvas.scale(s, s)
-
-        box(canvas, 32f, 36f, 168f, 160f, 18f, Color.WHITE)
-        box(canvas, 32f, 36f, 168f, 74f, 18f, C_ORANGE)
-        box(canvas, 32f, 60f, 168f, 74f, 0f, C_ORANGE)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 4f
-        paint.color = C_DARK
-        rect.set(32f, 36f, 168f, 160f)
-        canvas.drawRoundRect(rect, 18f, 18f, paint)
-
-        box(canvas, 60f, 22f, 72f, 52f, 6f, C_DARK)
-        box(canvas, 128f, 22f, 140f, 52f, 6f, C_DARK)
-
-        for (row in 0..2) {
-            for (col in 0..3) {
-                val x = 48f + col * 28f
-                val y = 86f + row * 22f
-                val picked = row == 1 && col == 3
-                box(canvas, x, y, x + 20f, y + 16f, 4f, if (picked) C_ORANGE else C_TILE)
-            }
-        }
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 3f
-        paint.strokeCap = Paint.Cap.ROUND
-        paint.color = Color.WHITE
-        canvas.drawLine(137f, 116f, 141f, 120f, paint)
-        canvas.drawLine(141f, 120f, 148f, 112f, paint)
-
+        drawArt(canvas, SystemClock.uptimeMillis())
         canvas.restore()
 
         paint.style = Paint.Style.FILL
         paint.textSize = size
         paint.textAlign = Paint.Align.CENTER
-        val y = top + 170f * s + size * 1.2f
+        val y = top + 175f * s + size * 1.5f
         paint.color = Color.rgb(17, 17, 17)
-        canvas.drawText(q1, w / 2f, y, paint)
+        canvas.drawText(line1, w / 2f, y, paint)
         paint.color = C_ORANGE
-        canvas.drawText(q2, w / 2f, y + size * 1.15f, paint)
+        canvas.drawText(line2, w / 2f, y + size * 1.15f, paint)
+
+        if (isShown) postInvalidateDelayed(33L)
+    }
+}
+
+/** Calendar halka tairta hai, aur har din par bari-bari tick lagta hai. */
+class ScheduleArtView(ctx: Context) : QuoteArtView(ctx, "Shape Your Day,", "Your Way.") {
+    override fun drawArt(c: Canvas, now: Long) {
+        val wave = Math.sin(now % 3200L / 3200.0 * 2.0 * Math.PI).toFloat()
+        shadow(c, 60f + wave * 5f)
+        c.save()
+        c.translate(0f, wave * 3.5f)
+
+        box(c, 32f, 36f, 168f, 156f, 18f, Color.WHITE)
+        box(c, 32f, 36f, 168f, 72f, 18f, C_ORANGE)
+        box(c, 32f, 58f, 168f, 72f, 0f, C_ORANGE)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 4f
+        paint.color = C_DARK
+        rect.set(32f, 36f, 168f, 156f)
+        c.drawRoundRect(rect, 18f, 18f, paint)
+        box(c, 60f, 22f, 72f, 52f, 6f, C_DARK)
+        box(c, 128f, 22f, 140f, 52f, 6f, C_DARK)
+
+        // 12 din, har din 1.1 sec: pehle box uchhalta hai, phir tick banta hai
+        val step = 1100L
+        val cur = ((now / step) % 12L).toInt()
+        val t = (now % step) / step.toFloat()
+        for (i in 0..11) {
+            val x = 48f + (i % 4) * 28f
+            val y = 82f + (i / 4) * 22f
+            if (i == cur) continue
+            val done = i < cur
+            box(c, x, y, x + 20f, y + 16f, 4f, if (done) (C_ORANGE and 0x00FFFFFF) or 0x55000000 else C_TILE)
+        }
+        val x = 48f + (cur % 4) * 28f
+        val y = 82f + (cur / 4) * 22f
+        val pop = if (t < 0.3f) Math.sin(t / 0.3f * Math.PI).toFloat() * 3f else 0f
+        box(c, x - pop, y - pop, x + 20f + pop, y + 16f + pop, 4f, C_ORANGE)
+
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 3f
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = Color.WHITE
+        val a = ((t - 0.15f) / 0.2f).coerceIn(0f, 1f)
+        val b = ((t - 0.35f) / 0.25f).coerceIn(0f, 1f)
+        if (a > 0f) c.drawLine(x + 5f, y + 8f, x + 5f + 4f * a, y + 8f + 4f * a, paint)
+        if (b > 0f) c.drawLine(x + 9f, y + 12f, x + 9f + 7f * b, y + 12f - 8f * b, paint)
+        c.restore()
+    }
+}
+
+/** Page ke cards ek ke baad ek neeche se aate hain. */
+fun staggerIn(group: ViewGroup) {
+    val d = group.resources.displayMetrics.density
+    for (i in 0 until group.childCount) {
+        val v = group.getChildAt(i)
+        v.alpha = 0f
+        v.translationY = d * 28f
+        v.animate().alpha(1f).translationY(0f).setStartDelay(i * 60L).setDuration(320L)
+            .setInterpolator(DecelerateInterpolator(1.8f)).start()
+    }
+}
+
+/** Card dabane par halka sa dabta hai. */
+fun pressEffect(v: View) {
+    v.setOnTouchListener { view, ev ->
+        when (ev.action) {
+            MotionEvent.ACTION_DOWN -> view.animate().scaleX(0.97f).scaleY(0.97f).setStartDelay(0L).setDuration(90L).start()
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                view.animate().scaleX(1f).scaleY(1f).setStartDelay(0L).setDuration(140L).start()
+        }
+        false
     }
 }
 
@@ -290,6 +349,7 @@ object ScheduleUi {
         c.addView(col, LinearLayout.LayoutParams(0, a.WRAP, 1f))
         c.addView(end)
         c.setOnClickListener { onClick() }
+        pressEffect(c)
         return c
     }
 
@@ -334,6 +394,7 @@ object ScheduleUi {
         col.addView(card(a, ScheduleIconView.MOON, "Sleep Lock", sleepSub, arrow) {
             if (!locked(a)) sleepDialog(a)
         }, lp)
+        staggerIn(col)
         return col
     }
 
