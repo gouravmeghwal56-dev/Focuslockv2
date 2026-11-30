@@ -88,6 +88,8 @@ class ScheduleIconView(ctx: Context, private val kind: Int, private val tint: In
         const val CALENDAR = 0
         const val SUN = 1
         const val MOON = 2
+        const val GIFT = 3
+        const val LOCK = 4
     }
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -120,6 +122,26 @@ class ScheduleIconView(ctx: Context, private val kind: Int, private val tint: In
                 canvas.drawLine(12f, 4f, 12f, 7f, paint)
                 canvas.drawLine(4.5f, 8.5f, 6.8f, 10.5f, paint)
                 canvas.drawLine(19.5f, 8.5f, 17.2f, 10.5f, paint)
+            }
+            GIFT -> {
+                rect.set(3.5f, 8f, 20.5f, 12f)
+                canvas.drawRoundRect(rect, 1.5f, 1.5f, paint)
+                rect.set(5f, 12f, 19f, 21f)
+                canvas.drawRoundRect(rect, 2f, 2f, paint)
+                canvas.drawLine(12f, 8f, 12f, 21f, paint)
+                rect.set(7f, 3f, 12f, 8f)
+                canvas.drawOval(rect, paint)
+                rect.set(12f, 3f, 17f, 8f)
+                canvas.drawOval(rect, paint)
+            }
+            LOCK -> {
+                rect.set(5f, 10.5f, 19f, 21f)
+                canvas.drawRoundRect(rect, 3f, 3f, paint)
+                rect.set(8f, 3f, 16f, 12f)
+                canvas.drawArc(rect, 180f, 180f, false, paint)
+                canvas.drawLine(8f, 7.5f, 8f, 10.5f, paint)
+                canvas.drawLine(16f, 7.5f, 16f, 10.5f, paint)
+                canvas.drawLine(12f, 14.5f, 12f, 17f, paint)
             }
             else -> {
                 val full = Path()
