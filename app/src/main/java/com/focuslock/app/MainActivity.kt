@@ -233,27 +233,76 @@ class MainActivity : Activity() {
         }
     }
 
-    /**
-     * Accessibility OFF ho to: orange card (Accessibility settings kholta hai) +
-     * Android 13+ par "Toggle greyed out?" guide card jo seedha App info kholta hai.
-     * Accessibility ON hote hi dono card hat jate hain.
-     */
+    /** Accessibility OFF ho to orange card dikhao. Tap = guided flow (neeche startAccGuide). */
     private fun accCards(col: LinearLayout) {
         if (accEnabled()) return
-        val b = tile("Accessibility OFF  \u00B7  tap to turn ON", false) {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
+        val b = tile("Accessibility OFF  \u00B7  tap to turn ON", false) { startAccGuide() }
         b.textSize = 14f
         b.setTextColor(Color.WHITE)
         b.background = rounded(C_ORANGE, 16)
         col.addView(b, lpV(dp(52)))
-        if (Build.VERSION.SDK_INT >= 33) {
-            val g = tile("Toggle greyed out?  \u00B7  tap, then 3 dots > Allow restricted settings", false) {
-                toast("In App info: tap the 3 dots (top right) > Allow restricted settings. Then turn Accessibility ON.")
-                openAppInfo()
-            }
-            g.textSize = 12f
-            col.addView(g, lpV(dp(52)))
+    }
+
+    // ---------- Accessibility guided flow ----------
+    // Step 1: Accessibility settings (FocusLock highlight) -> user toggle try kare
+    // Step 2: agar toggle locked raha: App info + "3 dots > Allow restricted settings" batao
+    // Step 3: wapas aane par Accessibility settings dobara khol do
+    private fun guidePrefs() = getSharedPreferences("focuslock_ui", MODE_PRIVATE)
+    private var guideDlg: AlertDialog? = null
+
+    /** Accessibility settings kholo aur FocusLock wali row highlight karne ki koshish (har phone par nahi chalti). */
+    fun openAccessibilityHighlight() {
+        val comp = android.content.ComponentName(this, BlockService::class.java).flattenToString()
+        val i = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        val args = Bundle()
+        args.putString(":settings:fragment_args_key", comp)
+        i.putExtra(":settings:fragment_args_key", comp)
+        i.putExtra(":settings:show_fragment_args", args)
+        try {
+            startActivity(i)
+        } catch (e: Exception) {
+            try { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } catch (e2: Exception) { }
+        }
+    }
+
+    fun startAccGuide() {
+        if (Build.VERSION.SDK_INT >= 33) guidePrefs().edit().putInt("acc_guide", 1).apply()
+        toast("Tap FocusLock in the list, then try turning it ON")
+        openAccessibilityHighlight()
+    }
+
+    /** Settings se wapas aane par (onResume) guide ka agla step dikhao. */
+    private fun checkAccGuide() {
+        val p = guidePrefs()
+        val step = p.getInt("acc_guide", 0)
+        if (step == 0) return
+        if (accEnabled()) {
+            p.edit().putInt("acc_guide", 0).apply()
+            return
+        }
+        if (guideDlg?.isShowing == true) return
+        if (step == 1) {
+            guideDlg = AlertDialog.Builder(this)
+                .setTitle("Toggle locked?")
+                .setMessage("Android blocks it for apps installed outside Play Store.\n\nStep 2:\n1. Tap Open App info\n2. Tap the 3 dots (top right)\n3. Tap Allow restricted settings\n4. Come back here")
+                .setPositiveButton("Open App info") { _, _ ->
+                    p.edit().putInt("acc_guide", 2).apply()
+                    openAppInfo()
+                }
+                .setNegativeButton("Cancel") { _, _ -> p.edit().putInt("acc_guide", 0).apply() }
+                .setCancelable(false)
+                .show()
+        } else {
+            guideDlg = AlertDialog.Builder(this)
+                .setTitle("Allowed it?")
+                .setMessage("Step 3: now go back to Accessibility and turn FocusLock ON.")
+                .setPositiveButton("Open Accessibility") { _, _ ->
+                    p.edit().putInt("acc_guide", 1).apply()
+                    openAccessibilityHighlight()
+                }
+                .setNegativeButton("Cancel") { _, _ -> p.edit().putInt("acc_guide", 0).apply() }
+                .setCancelable(false)
+                .show()
         }
     }
 
@@ -2224,6 +2273,7 @@ class MainActivity : Activity() {
         syncFocus()
         ui.removeCallbacks(tick)
         ui.postDelayed(tick, 1000)
+        checkAccGuide()
     }
 
     override fun onDestroy() {
