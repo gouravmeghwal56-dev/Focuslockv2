@@ -260,6 +260,7 @@ class BlockService : AccessibilityService() {
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
         val pkg = e?.packageName?.toString() ?: return
         checkDetox(pkg)
+        checkLimit(pkg)
         if (e?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         if (pkg == packageName || pkg in alwaysOk) return
         if (!Store.active(this)) return
@@ -315,6 +316,54 @@ class BlockService : AccessibilityService() {
         } else {
             performGlobalAction(GLOBAL_ACTION_HOME)
         }
+    }
+
+    // ---------- App limits: roz ki time limit poori hote hi app band ----------
+    private var limAt = 0L
+    private var limLastPkg = ""
+    private var limPkg = ""
+    private var limSet: Set<String> = emptySet()
+    private var limSetAt = 0L
+    private val limPoll = object : Runnable {
+        override fun run() {
+            val cur = try { rootInActiveWindow?.packageName?.toString() } catch (e: Exception) { null }
+            if (cur != null && cur == limPkg) {
+                if (enforceLimit(cur)) {
+                    limPkg = ""
+                } else {
+                    handler.postDelayed(this, 20_000L)
+                }
+            } else {
+                limPkg = ""
+            }
+        }
+    }
+
+    private fun checkLimit(pkg: String) {
+        if (pkg == packageName || pkg in alwaysOk) return
+        val now = SystemClock.uptimeMillis()
+        if (now - limSetAt > 1500L) {
+            limSetAt = now
+            limSet = Limits.pkgs(this)
+        }
+        if (pkg !in limSet) return
+        if (pkg == limLastPkg && now - limAt < 2000L) return
+        limLastPkg = pkg
+        limAt = now
+        if (enforceLimit(pkg)) return
+        // App khula hai: har 20 sec baad dobara check (limit beech me poori ho sakti hai)
+        if (limPkg != pkg) {
+            limPkg = pkg
+            handler.removeCallbacks(limPoll)
+            handler.postDelayed(limPoll, 20_000L)
+        }
+    }
+
+    private fun enforceLimit(pkg: String): Boolean {
+        if (!Limits.reached(this, pkg)) return false
+        performGlobalAction(GLOBAL_ACTION_HOME)
+        Toast.makeText(this, "Daily limit reached", Toast.LENGTH_SHORT).show()
+        return true
     }
 
     // ---------- Detox: YouTube Shorts / Instagram Reels ----------
