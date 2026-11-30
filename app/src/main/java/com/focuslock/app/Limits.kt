@@ -128,7 +128,7 @@ class LimitBarView(ctx: Context, private val frac: Float, private val fill: Int)
     }
 }
 
-/** Page 2: [Schedule | Limits] tabs. Schedule = purana Routines page, Limits = app limits. */
+/** Page 2: [Schedule | Limits] tabs. Schedule = Study First + Sleep Lock, Limits = app limits. */
 object LimitsUi {
     var subTab = 1          // 0 = Schedule, 1 = Limits
 
@@ -216,14 +216,25 @@ object LimitsUi {
         val names = arrayOf("Schedule", "Limits")
         for (i in 0..1) {
             val sel = subTab == i
+            val tab = LinearLayout(a)
+            tab.gravity = Gravity.CENTER
+            val tint = if (sel) Color.WHITE else C_TXT
+            val icon: View = if (i == 0) {
+                ScheduleIconView(a, ScheduleIconView.CALENDAR, tint)
+            } else {
+                LineIconView(a, LineIconView.LAYERS).also { it.tint = tint }
+            }
+            val ilp = LinearLayout.LayoutParams(a.dp(22), a.dp(22))
+            ilp.rightMargin = a.dp(10)
+            tab.addView(icon, ilp)
             val tv = TextView(a)
             tv.text = names[i]
             tv.textSize = 16f
-            tv.gravity = Gravity.CENTER
             tv.typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            tv.setTextColor(if (sel) Color.WHITE else C_TXT)
-            tv.background = a.rounded(if (sel) C_ORANGE else Color.TRANSPARENT, 24)
-            tv.setOnClickListener {
+            tv.setTextColor(tint)
+            tab.addView(tv)
+            tab.background = a.rounded(if (sel) C_ORANGE else Color.TRANSPARENT, 24)
+            tab.setOnClickListener {
                 if (subTab != i) {
                     subTab = i
                     a.onLimitsTabChanged()
@@ -231,11 +242,11 @@ object LimitsUi {
             }
             val lp = LinearLayout.LayoutParams(0, a.dp(46), 1f)
             lp.setMargins(a.dp(2), 0, a.dp(2), 0)
-            tabs.addView(tv, lp)
+            tabs.addView(tab, lp)
         }
         outer.addView(tabs, FrameLayout.LayoutParams(a.MATCH, a.dp(56)))
 
-        val content = if (subTab == 0) a.routinesPage() else limitsContent(a)
+        val content = if (subTab == 0) ScheduleUi.content(a) else limitsContent(a)
         val clp = FrameLayout.LayoutParams(a.MATCH, a.MATCH)
         clp.topMargin = a.dp(64)
         outer.addView(content, clp)
