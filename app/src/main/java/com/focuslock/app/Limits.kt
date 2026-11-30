@@ -49,7 +49,7 @@ object Limits {
         p(c).edit().putStringSet("pkgs", pkgs(c) - pkg).remove("lim_$pkg").apply()
     }
 
-    /** Aaj ke liye is app ki total limit (milliseconds). Reward minutes baad me yahin judenge. */
+    /** Is app ki apni roz ki limit (milliseconds). Reward alag pool hai, neeche reached() me judta hai. */
     fun limitMs(c: Context, pkg: String): Long = limitMin(c, pkg) * 60_000L
 
     fun fmtMin(min: Int): String {
@@ -104,9 +104,58 @@ object Limits {
         return out
     }
 
+    // ---------- Reward minutes ----------
+    // Session poora khatam hua to session ke minutes ka 1/4 (max 15). Beech me chhoda to kuch nahi.
+    // Reward usi din ke liye hai, kisi bhi limited app par chalta hai.
+    const val MAX_REWARD_PER_SESSION = 15
+
+    private fun dayStr(): String {
+        val cal = Calendar.getInstance()
+        return "" + cal.get(Calendar.YEAR) + "_" + cal.get(Calendar.DAY_OF_YEAR)
+    }
+
+    /** Aaj kul kitne reward minutes mile. */
+    fun rewardMin(c: Context): Int {
+        if (p(c).getString("rw_day", "") != dayStr()) return 0
+        return p(c).getInt("rw_min", 0)
+    }
+
+    /** Session poora khatam hua ho to reward do (ek session ka sirf ek baar). */
+    fun settleReward(c: Context) {
+        val until = Store.until(c)
+        if (until <= 0L || System.currentTimeMillis() < until) return
+        if (p(c).getLong("rw_settled", 0L) == until) return
+        val earn = minOf(MAX_REWARD_PER_SESSION, Store.sessionMinutes(c) / 4)
+        p(c).edit().putLong("rw_settled", until).apply()
+        if (earn > 0) {
+            p(c).edit().putString("rw_day", dayStr()).putInt("rw_min", rewardMin(c) + earn).apply()
+        }
+    }
+
+    /** Sab limited apps ka limit se upar ka total time (ms). */
+    fun overMs(c: Context): Long {
+        val set = pkgs(c)
+        if (set.isEmpty()) return 0L
+        val used = usedToday(c, set)
+        var over = 0L
+        for (k in set) over += maxOf(0L, (used[k] ?: 0L) - limitMs(c, k))
+        return over
+    }
+
+    fun rewardLeftMin(c: Context): Int {
+        val left = rewardMin(c) * 60_000L - overMs(c)
+        return (left.coerceAtLeast(0L) / 60_000L).toInt()
+    }
+
     fun reached(c: Context, pkg: String): Boolean {
-        val used = usedToday(c, setOf(pkg))[pkg] ?: 0L
-        return used >= limitMs(c, pkg)
+        settleReward(c)
+        val set = pkgs(c)
+        if (pkg !in set) return false
+        val used = usedToday(c, set)
+        if ((used[pkg] ?: 0L) < limitMs(c, pkg)) return false
+        var over = 0L
+        for (k in set) over += maxOf(0L, (used[k] ?: 0L) - limitMs(c, k))
+        return over >= rewardMin(c) * 60_000L
     }
 }
 
@@ -389,9 +438,14 @@ object LimitsUi {
             col.addView(gap(a))
         }
 
-        // 2) Reward (agla step)
-        col.addView(infoCard(a, ScheduleIconView.GIFT, "Reward", "1h focus \u2192 up to 15m", "Soon") {
-            a.toast("Reward minutes are coming in the next update")
+        // 2) Reward
+        Limits.settleReward(a)
+        val earned = Limits.rewardMin(a)
+        val rewardSub = if (earned == 0) "1h focus \u2192 up to 15m"
+            else "Left " + Limits.rewardLeftMin(a) + "m of " + earned + "m today"
+        val rewardTag = if (earned == 0) null else Limits.fmtMin(Limits.rewardLeftMin(a))
+        col.addView(infoCard(a, ScheduleIconView.GIFT, "Reward", rewardSub, rewardTag) {
+            a.toast("Finish a full session: 1h = 15m reward. Quit early = no reward")
         })
         col.addView(gap(a))
 
