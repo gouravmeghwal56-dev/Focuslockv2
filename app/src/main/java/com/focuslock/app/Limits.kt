@@ -9,6 +9,7 @@ import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Process
@@ -128,6 +129,99 @@ class LimitBarView(ctx: Context, private val frac: Float, private val fill: Int)
     }
 }
 
+/** Left panel: hourglass aur "App Limits" title. */
+class HourglassArtView(ctx: Context) : View(ctx) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rect = RectF()
+    private val path = Path()
+
+    /** Hourglass ke kaanch ki outline. */
+    private fun glass() {
+        path.reset()
+        path.moveTo(62f, 34f)
+        path.cubicTo(62f, 68f, 93f, 76f, 93f, 91f)
+        path.cubicTo(93f, 106f, 62f, 114f, 62f, 148f)
+        path.lineTo(138f, 148f)
+        path.cubicTo(138f, 114f, 107f, 106f, 107f, 91f)
+        path.cubicTo(107f, 76f, 138f, 68f, 138f, 34f)
+        path.close()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val dens = resources.displayMetrics.density
+        val a = "App "
+        val b = "Limits"
+        paint.typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
+        var size = minOf(w * 0.11f, dens * 32.4f)
+        paint.textSize = size
+        val widest = paint.measureText(a + b)
+        if (widest > w * 0.92f) size *= (w * 0.92f) / widest
+        val textH = size * 2.8f
+
+        // drawing 200 x 170 grid par, title ke upar bachi jagah ke hisaab se scale
+        val s = minOf(w / 200f, (height - textH) / 170f)
+        if (s <= 0f) return
+        val top = (height - 170f * s - textH) / 2f
+        canvas.save()
+        canvas.translate((w - 200f * s) / 2f, top)
+        canvas.scale(s, s)
+
+        paint.style = Paint.Style.FILL
+        paint.color = Color.WHITE
+        glass()
+        canvas.drawPath(path, paint)
+
+        // ret: upar bachi hui, neeche jama
+        paint.color = C_ORANGE
+        path.reset()
+        path.moveTo(72f, 58f)
+        path.quadTo(100f, 52f, 128f, 58f)
+        path.quadTo(112f, 74f, 100f, 86f)
+        path.quadTo(88f, 74f, 72f, 58f)
+        path.close()
+        canvas.drawPath(path, paint)
+        path.reset()
+        path.moveTo(68f, 144f)
+        path.lineTo(100f, 112f)
+        path.lineTo(132f, 144f)
+        path.close()
+        canvas.drawPath(path, paint)
+        canvas.drawRect(99f, 86f, 101f, 114f, paint)
+
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 4f
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = C_DARK
+        glass()
+        canvas.drawPath(path, paint)
+
+        paint.style = Paint.Style.FILL
+        rect.set(52f, 22f, 148f, 35f)
+        canvas.drawRoundRect(rect, 6f, 6f, paint)
+        rect.set(52f, 147f, 148f, 160f)
+        canvas.drawRoundRect(rect, 6f, 6f, paint)
+
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 6f
+        paint.color = C_ORANGE
+        canvas.drawLine(153f, 30f, 158f, 17f, paint)
+        canvas.drawLine(161f, 40f, 175f, 26f, paint)
+        canvas.drawLine(166f, 52f, 180f, 46f, paint)
+        canvas.restore()
+
+        paint.style = Paint.Style.FILL
+        paint.textSize = size
+        paint.textAlign = Paint.Align.LEFT
+        val x = w / 2f - paint.measureText(a + b) / 2f
+        val y = top + 170f * s + size * 1.5f
+        paint.color = C_TXT
+        canvas.drawText(a, x, y, paint)
+        paint.color = C_ORANGE
+        canvas.drawText(b, x + paint.measureText(a), y, paint)
+    }
+}
+
 /** Page 2: [Schedule | Limits] tabs. Schedule = Study First + Sleep Lock, Limits = app limits. */
 object LimitsUi {
     var subTab = 1          // 0 = Schedule, 1 = Limits
@@ -171,11 +265,24 @@ object LimitsUi {
         return v
     }
 
-    /** Ek simple card: title, sub-text, optional chhota tag, tap action. */
-    private fun infoCard(a: MainActivity, title: String, sub: String, tag: String?, onClick: () -> Unit): View {
+    /** Halke orange box ke andar icon. */
+    private fun iconBox(a: MainActivity, icon: View): View {
+        val holder = LinearLayout(a)
+        holder.gravity = Gravity.CENTER
+        holder.background = a.rounded((C_ORANGE and 0x00FFFFFF) or 0x1F000000, 14)
+        holder.addView(icon, LinearLayout.LayoutParams(a.dp(26), a.dp(26)))
+        val lp = LinearLayout.LayoutParams(a.dp(46), a.dp(46))
+        lp.rightMargin = a.dp(14)
+        holder.layoutParams = lp
+        return holder
+    }
+
+    /** Ek simple card: icon, title, sub-text, tag (na ho to arrow), tap action. */
+    private fun infoCard(a: MainActivity, icon: Int, title: String, sub: String, tag: String?, onClick: () -> Unit): View {
         val c = card(a)
         c.orientation = LinearLayout.HORIZONTAL
         c.gravity = Gravity.CENTER_VERTICAL
+        c.addView(iconBox(a, ScheduleIconView(a, icon, C_ORANGE)))
         val col = LinearLayout(a)
         col.orientation = LinearLayout.VERTICAL
         val t = TextView(a)
@@ -199,6 +306,12 @@ object LimitsUi {
             tg.background = a.rounded(C_SOFT, 12)
             tg.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4))
             c.addView(tg, LinearLayout.LayoutParams(a.WRAP, a.WRAP))
+        } else {
+            val arrow = TextView(a)
+            arrow.text = "\u203A"
+            arrow.textSize = 28f
+            arrow.setTextColor(C_DARK)
+            c.addView(arrow, LinearLayout.LayoutParams(a.WRAP, a.WRAP))
         }
         c.setOnClickListener { onClick() }
         return c
@@ -263,7 +376,7 @@ object LimitsUi {
 
         // 1) Usage access chahiye
         if (!Limits.hasAccess(a)) {
-            col.addView(infoCard(a, "Usage access needed", "Tap to allow, so FocusLock can read app usage", "Allow") {
+            col.addView(infoCard(a, ScheduleIconView.LOCK, "Usage access needed", "Tap to allow, so FocusLock can read app usage", "Allow") {
                 try {
                     a.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
                 } catch (e: Exception) {
@@ -274,7 +387,7 @@ object LimitsUi {
         }
 
         // 2) Reward (agla step)
-        col.addView(infoCard(a, "Reward", "1h focus \u2192 up to 15m", "Soon") {
+        col.addView(infoCard(a, ScheduleIconView.GIFT, "Reward", "1h focus \u2192 up to 15m", "Soon") {
             a.toast("Reward minutes are coming in the next update")
         })
         col.addView(gap(a))
@@ -288,8 +401,13 @@ object LimitsUi {
         head.textSize = 18f
         head.typeface = Typeface.create("sans-serif", Typeface.BOLD)
         head.setTextColor(C_TXT)
-        head.setPadding(a.dp(4), 0, 0, a.dp(8))
-        lc.addView(head)
+        val headRow = LinearLayout(a)
+        headRow.orientation = LinearLayout.HORIZONTAL
+        headRow.gravity = Gravity.CENTER_VERTICAL
+        headRow.setPadding(0, 0, 0, a.dp(6))
+        headRow.addView(iconBox(a, LineIconView(a, LineIconView.LAYERS).also { it.tint = C_ORANGE }))
+        headRow.addView(head)
+        lc.addView(headRow)
 
         if (set.isEmpty()) {
             val empty = TextView(a)
@@ -319,7 +437,7 @@ object LimitsUi {
         col.addView(gap(a))
 
         // 4) Week Lock (last step)
-        col.addView(infoCard(a, "Week Lock", "Lock limits for 7 days", "Soon") {
+        col.addView(infoCard(a, ScheduleIconView.LOCK, "Week Lock", "Lock limits for 7 days", "Soon") {
             a.toast("Week Lock is coming in a later update")
         })
         col.addView(gap(a, 16))
@@ -330,7 +448,7 @@ object LimitsUi {
         val row = LinearLayout(a)
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
-        row.background = a.rounded(C_TILE, 18)
+        row.background = a.rounded((C_TILE and 0x00FFFFFF) or 0x59000000, 18)
         row.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10))
 
         val iv = ImageView(a)
