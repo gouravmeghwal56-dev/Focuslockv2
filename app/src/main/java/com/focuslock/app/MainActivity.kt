@@ -103,7 +103,7 @@ class MainActivity : Activity() {
     private val railBtns = ArrayList<IconView>()
     var gearBtn: IconView? = null
     private val tabKinds = intArrayOf(IconView.TIMER, IconView.BAG, IconView.GRID, IconView.BARS, IconView.DETOX)
-    private val tabNames = arrayOf("Focus Session", "Bags", "Routines", "Stats", "Detox")
+    private val tabNames = arrayOf("Focus Session", "Bags", "Limits", "Stats", "Detox")
 
     // timer page refs (so tiles can update without rebuilding the page while dragging)
     private var t15: TextView? = null
@@ -656,7 +656,7 @@ class MainActivity : Activity() {
                 render()
                 updateLeft()
             } else {
-                toast("Routine is running, turn it off from the Routines tab")
+                toast("Routine is running, turn it off from the Schedule tab")
             }
         }
         fun cl(w: Int): LinearLayout.LayoutParams {
@@ -729,7 +729,7 @@ class MainActivity : Activity() {
         val page = when (tab) {
             0 -> timerPage()
             1 -> bagsPage()
-            2 -> routinesPage()
+            2 -> LimitsUi.page(this)
             3 -> statsPage()
             else -> detoxPage()
         }
@@ -812,7 +812,7 @@ class MainActivity : Activity() {
         controls.visibility = if (tab == 0) View.VISIBLE else View.GONE
         scene.visibility = if (tab == 0) View.VISIBLE else View.GONE
         caption.visibility = if (tab == 3) View.VISIBLE else View.GONE
-        pillRow.visibility = if (tab == 1 || tab == 2 || tab == 4) View.GONE else View.VISIBLE
+        pillRow.visibility = if (tab == 1 || (tab == 2 && LimitsUi.subTab == 0) || tab == 4) View.GONE else View.VISIBLE
         pillIcon.kind = tabKinds[tab]
         pillIcon.invalidate()
         pillText.text = tabNames[tab]
@@ -841,12 +841,18 @@ class MainActivity : Activity() {
                 bagsView.active = bagSel
             }
             2 -> {
-                val on = Store.rtOn(this, rtSel)
-                pc.showPair(
-                    Store.rtStart(this, rtSel), Store.rtEnd(this, rtSel),
-                    if (on) C_ORANGE else C_GRAY,
-                    if (on) C_ORANGE else C_SOFT
-                )
+                if (LimitsUi.subTab == 1) {
+                    // Limits: left side par aaj ka total usage (limit wale apps ka)
+                    pc.show(LimitsUi.totalUsedMin(this), C_ORANGE)
+                    pillText.text = "Used Today"
+                } else {
+                    val on = Store.rtOn(this, rtSel)
+                    pc.showPair(
+                        Store.rtStart(this, rtSel), Store.rtEnd(this, rtSel),
+                        if (on) C_ORANGE else C_GRAY,
+                        if (on) C_ORANGE else C_SOFT
+                    )
+                }
             }
             4 -> {
             }
@@ -1225,7 +1231,7 @@ class MainActivity : Activity() {
         } else if (Store.strict(this)) {
             col.addView(tile("STRICT ON  \u00B7  locked until the timer ends", false) {}, lpV(dp(64)))
         } else {
-            col.addView(tile("Routine running (turn it off from the Routines tab)", false) {}, lpV(dp(64)))
+            col.addView(tile("Routine running (turn it off from the Schedule tab)", false) {}, lpV(dp(64)))
         }
         return col
     }
@@ -1536,7 +1542,7 @@ class MainActivity : Activity() {
         return card
     }
 
-    private fun routinesPage(): View {
+    fun routinesPage(): View {
         val panel = LinearLayout(this)
         panel.orientation = LinearLayout.VERTICAL
         panel.background = rounded(C_TILE, 28)
@@ -2273,6 +2279,13 @@ class MainActivity : Activity() {
 
     // ---------- Focus (black) screen ----------
     private var doneShown = false
+
+    /** Limits page ke Schedule/Limits tab badalne ya limit save hone par page dobara banao. */
+    fun onLimitsTabChanged() {
+        render()
+        updateLeft()
+        pc.assemble()
+    }
 
     private fun syncFocus() {
         val on = Store.sessionOn(this)
