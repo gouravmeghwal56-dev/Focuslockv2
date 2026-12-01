@@ -296,11 +296,22 @@ class BlockService : AccessibilityService() {
         if (!Store.active(this)) return
         // Session chal raha ho aur home screen aaye to wapas black focus screen pe bhej do
         if (pkg == homePkg()) {
-            lastOkPkg = ""
             val t = System.currentTimeMillis()
             if (Store.sessionOn(this) && t - homeAt > 800L) {
                 homeAt = t
-                handler.postDelayed({ if (Store.sessionOn(this)) openFocus() }, 150L)
+                val hcls = e.className?.toString() ?: ""
+                // Launcher ka event kabhi kabhi bina home dabaye bhi aata hai (PDF/popup khulte time).
+                // Thodi der baad dekho: sach me home upar ho tabhi focus screen pe bhejo.
+                handler.postDelayed({
+                    val cur = try { rootInActiveWindow?.packageName?.toString() } catch (x: Exception) { null }
+                    if (cur == null || cur == pkg) {
+                        lastOkPkg = ""
+                        if (Store.sessionOn(this)) {
+                            dbgNotify("HOME " + pkg, hcls)
+                            openFocus()
+                        }
+                    }
+                }, 400L)
             }
             return
         }
