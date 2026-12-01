@@ -334,8 +334,25 @@ class BlockService : AccessibilityService() {
             lastOkPkg = pkg
             return
         }
-        lastOkPkg = ""
 
+        // Allowed app (jaise PDF viewer) ke upar chhota overlay aaye (jaise "Ask Gemini" chip)
+        // to asli screen wahi rehti hai. Thodi der baad dekho: screen nahi badli to block mat karo.
+        val from = lastOkPkg
+        if (from.isNotEmpty()) {
+            handler.postDelayed({
+                val cur = try { rootInActiveWindow?.packageName?.toString() } catch (x: Exception) { null }
+                if (cur != null && cur == from) return@postDelayed
+                if (lastOkPkg == from) lastOkPkg = ""
+                blockNow()
+            }, 400L)
+            return
+        }
+        blockNow()
+    }
+
+    // Blocked app ko hatao aur focus screen / home pe bhejo
+    private fun blockNow() {
+        if (!Store.active(this)) return
         val now = System.currentTimeMillis()
         if (now - lastAt < 600) return
         lastAt = now
