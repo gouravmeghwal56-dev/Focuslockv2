@@ -328,7 +328,8 @@ class BlockService : AccessibilityService() {
         // Sound tile me jo music apps add kiye hain wo session me chalne do
         if (pkg in Store.soundApps(this)) block = false
         // PDF viewer: Drive jaise allowed app se khula ho (ya viewer already khula ho) to chalne do
-        if (block && Store.allowMode(this) && pkg in pdfViewers &&
+        val cls = e.className?.toString() ?: ""
+        if (block && Store.allowMode(this) && (pkg in pdfViewers || cls.lowercase().contains("pdf")) &&
             (lastOkPkg == pkg || (lastOkPkg.isNotEmpty() && lastOkPkg in sel))) {
             block = false
         }
@@ -358,19 +359,37 @@ class BlockService : AccessibilityService() {
                 val cur = try { rootInActiveWindow?.packageName?.toString() } catch (x: Exception) { null }
                 if (cur != null && cur == from) return@postDelayed
                 if (lastOkPkg == from) lastOkPkg = ""
-                blockNow(pkg)
+                blockNow(pkg, cls)
             }, 400L)
             return
         }
-        blockNow(pkg)
+        blockNow(pkg, cls)
+    }
+
+    // Abhi test ke liye: block hone par ek notification me app ka package + screen ka naam (screenshot le lena)
+    private fun dbgNotify(pkg: String, cls: String) {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            nm.createNotificationChannel(
+                android.app.NotificationChannel("fl_dbg", "Block debug", android.app.NotificationManager.IMPORTANCE_DEFAULT)
+            )
+            val b = android.app.Notification.Builder(this, "fl_dbg")
+            b.setSmallIcon(android.R.drawable.ic_dialog_info)
+            b.setContentTitle("Blocked: $pkg")
+            b.setContentText(cls)
+            b.setStyle(android.app.Notification.BigTextStyle().bigText(pkg + "\n" + cls))
+            nm.notify(9911, b.build())
+        } catch (x: Exception) {
+        }
     }
 
     // Blocked app ko hatao aur focus screen / home pe bhejo
-    private fun blockNow(pkg: String) {
+    private fun blockNow(pkg: String, cls: String) {
         if (!Store.active(this)) return
         val now = System.currentTimeMillis()
         if (now - lastAt < 600) return
         lastAt = now
+        dbgNotify(pkg, cls)
         // Abhi test ke liye: toast me blocked app ka package naam bhi dikhta hai
         Toast.makeText(this, "Focus mode ON\n$pkg", Toast.LENGTH_LONG).show()
         if (Store.sessionOn(this)) {
