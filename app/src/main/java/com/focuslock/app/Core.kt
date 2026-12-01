@@ -299,17 +299,13 @@ class BlockService : AccessibilityService() {
             val t = System.currentTimeMillis()
             if (Store.sessionOn(this) && t - homeAt > 800L) {
                 homeAt = t
-                val hcls = e.className?.toString() ?: ""
                 // Launcher ka event kabhi kabhi bina home dabaye bhi aata hai (PDF/popup khulte time).
                 // Thodi der baad dekho: sach me home upar ho tabhi focus screen pe bhejo.
                 handler.postDelayed({
                     val cur = try { rootInActiveWindow?.packageName?.toString() } catch (x: Exception) { null }
                     if (cur == null || cur == pkg) {
                         lastOkPkg = ""
-                        if (Store.sessionOn(this)) {
-                            dbgNotify("HOME " + pkg, hcls)
-                            openFocus()
-                        }
+                        if (Store.sessionOn(this)) openFocus()
                     }
                 }, 400L)
             }
@@ -370,39 +366,20 @@ class BlockService : AccessibilityService() {
                 val cur = try { rootInActiveWindow?.packageName?.toString() } catch (x: Exception) { null }
                 if (cur != null && cur == from) return@postDelayed
                 if (lastOkPkg == from) lastOkPkg = ""
-                blockNow(pkg, cls)
+                blockNow()
             }, 400L)
             return
         }
-        blockNow(pkg, cls)
-    }
-
-    // Abhi test ke liye: block hone par ek notification me app ka package + screen ka naam (screenshot le lena)
-    private fun dbgNotify(pkg: String, cls: String) {
-        try {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-            nm.createNotificationChannel(
-                android.app.NotificationChannel("fl_dbg", "Block debug", android.app.NotificationManager.IMPORTANCE_DEFAULT)
-            )
-            val b = android.app.Notification.Builder(this, "fl_dbg")
-            b.setSmallIcon(android.R.drawable.ic_dialog_info)
-            b.setContentTitle("Blocked: $pkg")
-            b.setContentText(cls)
-            b.setStyle(android.app.Notification.BigTextStyle().bigText(pkg + "\n" + cls))
-            nm.notify(9911, b.build())
-        } catch (x: Exception) {
-        }
+        blockNow()
     }
 
     // Blocked app ko hatao aur focus screen / home pe bhejo
-    private fun blockNow(pkg: String, cls: String) {
+    private fun blockNow() {
         if (!Store.active(this)) return
         val now = System.currentTimeMillis()
         if (now - lastAt < 600) return
         lastAt = now
-        dbgNotify(pkg, cls)
-        // Abhi test ke liye: toast me blocked app ka package naam bhi dikhta hai
-        Toast.makeText(this, "Focus mode ON\n$pkg", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "Focus mode ON", Toast.LENGTH_SHORT).show()
         if (Store.sessionOn(this)) {
             // Seedha focus screen pe lao (home screen ki jhalak nahi). Na aaye to purana tareeka.
             openFocus()
