@@ -317,10 +317,23 @@ class BlockService : AccessibilityService() {
         val now = SystemClock.uptimeMillis()
         if (now - schAt > 800L) {
             schAt = now
+            showLocked(msg)
+        }
+        return true
+    }
+
+    // Locked app khulte hi chhoti si "Locked" screen dikhao (na aaye to purana tareeka: Home + toast)
+    private fun showLocked(msg: String) {
+        try {
+            val i = Intent(this, LockedActivity::class.java)
+            i.putExtra("msg", msg)
+            i.putExtra("sleep", msg.startsWith("Sleep"))
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            startActivity(i)
+        } catch (e: Exception) {
             performGlobalAction(GLOBAL_ACTION_HOME)
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         }
-        return true
     }
 
     // App pehle se khula ho aur sleep time shuru ho jaye, isliye har 20 sec check
