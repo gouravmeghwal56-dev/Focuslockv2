@@ -246,6 +246,43 @@ class BlockService : AccessibilityService() {
         out
     }
 
+    // PDF viewer apps (Drive se PDF kholne par alag viewer khulta hai).
+    // Ye sirf tab chalenge jab pichla allowed app (jaise Drive) se khule, seedha nahi.
+    private val pdfViewers: Set<String> by lazy {
+        val out = HashSet<String>(
+            listOf(
+                "com.google.android.apps.docs",
+                "com.google.android.apps.viewer",
+                "com.google.android.apps.pdfviewer",
+                "com.google.android.documentsui",
+                "com.android.documentsui",
+                "com.google.android.apps.nbu.files",
+                "com.sec.android.app.myfiles",
+                "com.samsung.android.app.notes",
+                "com.adobe.reader",
+                "cn.wps.moffice_eng"
+            )
+        )
+        try {
+            // Browsers ko alag rakho, taaki ye browser ka rasta na ban jaye
+            val web = HashSet<String>()
+            for (r in packageManager.queryIntentActivities(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")), 0)) {
+                web.add(r.activityInfo.packageName)
+            }
+            val pdf = Intent(Intent.ACTION_VIEW)
+            pdf.setDataAndType(Uri.parse("content://com.focuslock.app/x.pdf"), "application/pdf")
+            for (r in packageManager.queryIntentActivities(pdf, 0)) {
+                val n = r.activityInfo.packageName
+                if (n !in web) out.add(n)
+            }
+        } catch (e: Exception) {
+        }
+        out
+    }
+
+    // Pichla allowed app jo samne tha (PDF viewer ka rasta check karne ke liye)
+    private var lastOkPkg = ""
+
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
         val pkg = e?.packageName?.toString() ?: return
         checkDetox(pkg)
@@ -257,6 +294,7 @@ class BlockService : AccessibilityService() {
         if (!Store.active(this)) return
         // Session chal raha ho aur home screen aaye to wapas black focus screen pe bhej do
         if (pkg == homePkg()) {
+            lastOkPkg = ""
             val t = System.currentTimeMillis()
             if (Store.sessionOn(this) && t - homeAt > 800L) {
                 homeAt = t
@@ -287,7 +325,16 @@ class BlockService : AccessibilityService() {
         if (Store.strict(this) && pkg == "com.android.settings") block = true
         // Sound tile me jo music apps add kiye hain wo session me chalne do
         if (pkg in Store.soundApps(this)) block = false
-        if (!block) return
+        // PDF viewer: Drive jaise allowed app se khula ho (ya viewer already khula ho) to chalne do
+        if (block && Store.allowMode(this) && pkg in pdfViewers &&
+            (lastOkPkg == pkg || (lastOkPkg.isNotEmpty() && lastOkPkg in sel))) {
+            block = false
+        }
+        if (!block) {
+            lastOkPkg = pkg
+            return
+        }
+        lastOkPkg = ""
 
         val now = System.currentTimeMillis()
         if (now - lastAt < 600) return
