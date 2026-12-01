@@ -221,7 +221,9 @@ class BlockService : AccessibilityService() {
         "com.android.server.telecom", "com.android.incallui",
         "com.samsung.android.dialer", "com.samsung.android.incallui",
         "com.samsung.android.app.telephonyui",
-        "com.android.contacts", "com.google.android.contacts"
+        "com.android.contacts", "com.google.android.contacts",
+        // Samsung screenshot / smart select toolbar
+        "com.samsung.android.app.smartcapture"
     )
 
     // Dialer aur Camera (sirf phone ke system apps) hamesha chalenge
@@ -370,7 +372,7 @@ class BlockService : AccessibilityService() {
         if (now - lastAt < 600) return
         lastAt = now
         // Abhi test ke liye: toast me blocked app ka package naam bhi dikhta hai
-        Toast.makeText(this, "Focus mode ON\n$pkg", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Focus mode ON\n$pkg", Toast.LENGTH_LONG).show()
         if (Store.sessionOn(this)) {
             // Seedha focus screen pe lao (home screen ki jhalak nahi). Na aaye to purana tareeka.
             openFocus()
