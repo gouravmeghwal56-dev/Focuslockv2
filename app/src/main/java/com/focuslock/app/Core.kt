@@ -335,28 +335,42 @@ class BlockService : AccessibilityService() {
             return
         }
 
-        // Allowed app (jaise PDF viewer) ke upar chhota overlay aaye (jaise "Ask Gemini" chip)
-        // to asli screen wahi rehti hai. Thodi der baad dekho: screen nahi badli to block mat karo.
+        // Allowed app (jaise PDF viewer) ke upar chhoti window aaye (jaise "Ask Gemini" chip)
+        // to wo overlay hai, naya app nahi: ignore karo (asli apps poori screen ke hote hain)
+        if (lastOkPkg.isNotEmpty()) {
+            val small = try {
+                val r = Rect()
+                e.source?.getBoundsInScreen(r)
+                val dm = resources.displayMetrics
+                !r.isEmpty && r.width().toLong() * r.height() < dm.widthPixels.toLong() * dm.heightPixels * 0.4
+            } catch (x: Exception) {
+                false
+            }
+            if (small) return
+        }
+
+        // Screen asli me badli ya nahi, thodi der baad dekho: wahi allowed app upar hai to block mat karo.
         val from = lastOkPkg
         if (from.isNotEmpty()) {
             handler.postDelayed({
                 val cur = try { rootInActiveWindow?.packageName?.toString() } catch (x: Exception) { null }
                 if (cur != null && cur == from) return@postDelayed
                 if (lastOkPkg == from) lastOkPkg = ""
-                blockNow()
+                blockNow(pkg)
             }, 400L)
             return
         }
-        blockNow()
+        blockNow(pkg)
     }
 
     // Blocked app ko hatao aur focus screen / home pe bhejo
-    private fun blockNow() {
+    private fun blockNow(pkg: String) {
         if (!Store.active(this)) return
         val now = System.currentTimeMillis()
         if (now - lastAt < 600) return
         lastAt = now
-        Toast.makeText(this, "Focus mode ON", Toast.LENGTH_SHORT).show()
+        // Abhi test ke liye: toast me blocked app ka package naam bhi dikhta hai
+        Toast.makeText(this, "Focus mode ON\n$pkg", Toast.LENGTH_SHORT).show()
         if (Store.sessionOn(this)) {
             // Seedha focus screen pe lao (home screen ki jhalak nahi). Na aaye to purana tareeka.
             openFocus()
