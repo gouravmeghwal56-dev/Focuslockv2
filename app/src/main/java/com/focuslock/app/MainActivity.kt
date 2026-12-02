@@ -577,6 +577,7 @@ class MainActivity : Activity() {
 
     val REQ_BACKUP = 41
     val REQ_RESTORE = 42
+    val REQ_SOUND = 43
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -588,6 +589,16 @@ class MainActivity : Activity() {
                 toast("Backup save ho gaya")
             } catch (e: Exception) {
                 toast("Backup fail ho gaya")
+            }
+        } else if (requestCode == REQ_SOUND) {
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (e: Exception) {
+            }
+            when (MySounds.add(this, uri)) {
+                0 -> toast("Sound added. Swipe the sound tile in a session to play it")
+                1 -> toast("Max ${MySounds.MAX} sounds. Remove one first")
+                else -> toast("Already added")
             }
         } else if (requestCode == REQ_RESTORE) {
             val text = try {
@@ -627,9 +638,47 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun showMySounds() {
+        if (Store.active(this)) {
+            toast("Add or remove sounds before a session")
+            return
+        }
+        val l = MySounds.list(this)
+        val opts = ArrayList<String>()
+        val acts = ArrayList<() -> Unit>()
+        if (l.size < MySounds.MAX) {
+            opts.add("+ Add audio file")
+            acts.add { pickSoundFile() }
+        }
+        for ((i, s) in l.withIndex()) {
+            opts.add("Remove: " + s.name)
+            acts.add {
+                MySounds.remove(this, i)
+                toast("Removed")
+            }
+        }
+        if (opts.isEmpty()) return
+        AlertDialog.Builder(this)
+            .setTitle("My sounds (${l.size}/${MySounds.MAX})")
+            .setItems(opts.toTypedArray()) { _, w -> acts[w]() }
+            .show()
+    }
+
+    private fun pickSoundFile() {
+        try {
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            i.addCategory(Intent.CATEGORY_OPENABLE)
+            i.type = "audio/*"
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            startActivityForResult(i, REQ_SOUND)
+        } catch (e: Exception) {
+            toast("No file picker found")
+        }
+    }
+
     private fun buildHeader(): FrameLayout {
         val f = FrameLayout(this)
-        val menu = circleBtn(IconView.MENU) { toast("Coming soon") }
+        val menu = circleBtn(IconView.MENU) { showMySounds() }
         val gear = circleBtn(IconView.GEAR) { showSettings() }
         gearBtn = gear
         f.addView(menu, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.START or Gravity.CENTER_VERTICAL))
