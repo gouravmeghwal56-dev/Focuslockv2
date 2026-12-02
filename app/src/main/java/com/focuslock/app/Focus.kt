@@ -283,7 +283,10 @@ class RainView(
     private val onMenu: () -> Unit,
     private val onAccess: () -> Unit
 ) : View(ctx) {
-    private class Item(val mode: Int, val pkg: String?, val name: String)
+    private class Item(val mode: Int, val pkg: String?, val name: String) {
+        // apni audio file (MySounds): mode = MODE_BASE + index
+        val custom: Boolean get() = pkg == null && mode >= MySounds.MODE_BASE
+    }
 
     private var items: List<Item> = emptyList()
     private var idx = 0
@@ -302,6 +305,7 @@ class RainView(
     private val tp = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG)
     private var media: Media.Info? = null
     private var hasAccess = false
+    private var lastPlaying = false
     private val poll = object : Runnable {
         override fun run() {
             refreshMedia()
@@ -333,8 +337,10 @@ class RainView(
             }
         }
         for (m in 1..Ambient.COUNT) list.add(Item(m, null, Ambient.NAMES[m]))
+        // apni audio files sabse last me
+        for ((i, s) in MySounds.list(context).withIndex()) list.add(Item(MySounds.MODE_BASE + i, null, s.name.uppercase()))
         items = list
-        val cur = items.indexOfFirst { it.pkg == null && it.mode == Ambient.mode }
+        val cur = items.indexOfFirst { it.pkg == null && !it.custom && it.mode == Ambient.mode }
         idx = if (cur >= 0) cur else Store.sndIdx(context).coerceIn(0, items.size - 1)
     }
 
@@ -347,6 +353,7 @@ class RainView(
 
     private fun playing(): Boolean {
         val it = items.getOrNull(idx) ?: return false
+        if (it.custom) return MySounds.playing == it.mode - MySounds.MODE_BASE
         return it.pkg == null && Ambient.mode == it.mode
     }
 
@@ -365,6 +372,13 @@ class RainView(
         val pkg = items.getOrNull(idx)?.pkg
         if (pkg == null) {
             media = null
+            // sound khud ruk jaye (jaise YT Music aane par) to label / animation sahi rahe
+            val pl = playing()
+            if (pl != lastPlaying) {
+                lastPlaying = pl
+                updateLabel()
+                invalidate()
+            }
             return
         }
         val acc = Media.hasAccess(context)
@@ -409,11 +423,26 @@ class RainView(
             }
             return
         }
+        if (it.custom) {
+            val ci = it.mode - MySounds.MODE_BASE
+            if (MySounds.playing == ci) {
+                MySounds.fadeOut()
+            } else {
+                if (Ambient.mode != Ambient.OFF) Ambient.fadeOut()
+                MySounds.play(context, ci)
+            }
+            lastPlaying = playing()
+            updateLabel()
+            invalidate()
+            return
+        }
+        if (MySounds.playing >= 0) MySounds.fadeOut()
         if (Ambient.mode == it.mode) {
             Ambient.fadeOut()
         } else {
             Ambient.set(it.mode)
         }
+        lastPlaying = playing()
         updateLabel()
         invalidate()
     }
@@ -423,8 +452,18 @@ class RainView(
         idx = (idx + dir + items.size) % items.size
         Store.setSndIdx(context, idx)
         val it = items[idx]
-        if (Ambient.mode != Ambient.OFF) {
-            if (it.pkg == null) Ambient.set(it.mode) else Ambient.fadeOut()
+        val wasOn = Ambient.mode != Ambient.OFF || MySounds.playing >= 0
+        if (wasOn) {
+            if (it.custom) {
+                if (Ambient.mode != Ambient.OFF) Ambient.fadeOut()
+                MySounds.play(context, it.mode - MySounds.MODE_BASE)
+            } else if (it.pkg == null) {
+                MySounds.fadeOut()
+                Ambient.set(it.mode)
+            } else {
+                MySounds.fadeOut()
+                if (Ambient.mode != Ambient.OFF) Ambient.fadeOut()
+            }
         }
         media = null
         refreshMedia()
@@ -609,6 +648,18 @@ class RainView(
                         canvas.drawCircle(sx, sy, dens * (1.2f + 0.8f * tw), paint)
                     }
                     paint.alpha = 255
+                }
+                else -> {
+                    // apni audio file: chalti hui bars
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.parseColor("#8A8A8A")
+                    val bw = w * 0.05f
+                    for (k in 0..8) {
+                        val ph = Math.sin((tt * 2.0 + k * 0.17) * 2.0 * Math.PI).toFloat()
+                        val bh = h * (0.10f + 0.12f * (0.5f + 0.5f * ph))
+                        val bx = w * (0.18f + 0.075f * k)
+                        canvas.drawRoundRect(bx, h * 0.40f - bh / 2f, bx + bw, h * 0.40f + bh / 2f, bw / 2f, bw / 2f, paint)
+                    }
                 }
             }
         }
