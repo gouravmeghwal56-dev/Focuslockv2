@@ -69,4 +69,21 @@ object MySounds {
         } catch (e: Exception) {
         }
     }
+
+    // ---- Focus.kt ke code (MySounds.play / playing / fadeOut / MODE_BASE) ke liye patla wrapper ----
+    // Asli player Ambient.kt mein hai, ye bas uske upar hai.
+    const val MODE_BASE = Ambient.CUSTOM
+
+    /** Abhi chal rahi apni file ka number (0 se shuru), warna -1 */
+    val playing: Int
+        get() = if (Ambient.mode >= Ambient.CUSTOM) Ambient.mode - Ambient.CUSTOM else -1
+
+    fun play(c: Context, index: Int) {
+        Ambient.bind(c)
+        Ambient.set(Ambient.CUSTOM + index)
+    }
+
+    fun fadeOut() {
+        if (Ambient.mode >= Ambient.CUSTOM) Ambient.fadeOut()
+    }
 }
