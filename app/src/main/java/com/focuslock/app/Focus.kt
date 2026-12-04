@@ -306,6 +306,8 @@ class RainView(
     private var media: Media.Info? = null
     private var hasAccess = false
     private var lastPlaying = false
+    private val repR = RectF()
+    private var seenVer = MySounds.version
     private val poll = object : Runnable {
         override fun run() {
             refreshMedia()
@@ -321,7 +323,7 @@ class RainView(
         onMenu()
     }
 
-        init {
+    init {
         Ambient.bind(ctx)
         load()
     }
@@ -370,6 +372,19 @@ class RainView(
     }
 
     private fun refreshMedia() {
+        // apni file add / remove hui (session ke andar se) to list dobara banao
+        if (seenVer != MySounds.version) {
+            seenVer = MySounds.version
+            val before = items.count { it.custom }
+            reload()
+            if (items.count { it.custom } > before) {
+                idx = items.size - 1
+                Store.setSndIdx(context, idx)
+                updateLabel()
+                invalidate()
+            }
+            return
+        }
         val pkg = items.getOrNull(idx)?.pkg
         if (pkg == null) {
             media = null
@@ -425,6 +440,12 @@ class RainView(
             return
         }
         if (it.custom) {
+            // top-right repeat icon: loop <-> play once
+            if (repR.contains(x, y)) {
+                MySounds.toggleLoop(context)
+                invalidate()
+                return
+            }
             val ci = it.mode - MySounds.MODE_BASE
             if (MySounds.playing == ci) {
                 MySounds.fadeOut()
@@ -661,6 +682,8 @@ class RainView(
                         val bx = w * (0.18f + 0.075f * k)
                         canvas.drawRoundRect(bx, h * 0.40f - bh / 2f, bx + bw, h * 0.40f + bh / 2f, bw / 2f, bw / 2f, paint)
                     }
+                    // top-right: loop / play once icon
+                    MySounds.drawRepeat(canvas, paint, w, dens, MySounds.loop(context), repR)
                 }
             }
         }
@@ -920,8 +943,8 @@ class FocusScreen(private val act: Activity, private val onExit: () -> Unit) {
         return openDlgs.any { now - (dlgAt[it] ?: now) < 60_000L }
     }
 
-    // Settings pass dim tabhi rokta hai jab hum samne nahi hain (Settings khuli hai). Wapas aate hi dim chalu.
-    private fun passBlocking(now: Long): Boolean = now < Pass.settingsUntil && !act.hasWindowFocus()
+    // Settings / file picker pass dim tabhi rokta hai jab hum samne nahi hain. Wapas aate hi dim chalu.
+    private fun passBlocking(now: Long): Boolean = (now < Pass.settingsUntil || now < SoundPass.until) && !act.hasWindowFocus()
 
     // TEMP DIAGNOSTIC: header ke left me chhota text dikhata hai ki dim kyun nahi ho raha. Theek hone ke baad false kar dena.
     private val DIM_DEBUG = false
@@ -1156,7 +1179,7 @@ class FocusScreen(private val act: Activity, private val onExit: () -> Unit) {
         return g
     }
 
-    // Sound tile pe long-press: music app add / remove
+    // Sound tile pe long-press: music app add / remove, apni audio file add / remove
     private fun soundMenu(reload: () -> Unit) {
         val have = Store.soundApps(act)
         val opts = ArrayList<String>()
@@ -1166,6 +1189,12 @@ class FocusScreen(private val act: Activity, private val onExit: () -> Unit) {
         if (have.isNotEmpty()) {
             opts.add("Remove app")
             acts.add { removeSoundApp(reload) }
+        }
+        opts.add("Add my audio file")
+        acts.add { MySounds.pick(act) }
+        if (MySounds.list(act).isNotEmpty()) {
+            opts.add("Remove my audio file")
+            acts.add { removeMySound() }
         }
         if (!Media.hasAccess(act)) {
             opts.add("Allow notification access (track + controls)")
@@ -1216,6 +1245,17 @@ class FocusScreen(private val act: Activity, private val onExit: () -> Unit) {
             .setItems(names.toTypedArray()) { _, w ->
                 Store.removeSoundApp(act, have[w])
                 reload()
+            }
+            )
+    }
+
+    private fun removeMySound() {
+        val l = MySounds.list(act)
+        showTracked(AlertDialog.Builder(act)
+            .setTitle("Remove my audio")
+            .setItems(l.map { it.name }.toTypedArray()) { _, w ->
+                if (MySounds.playing >= 0) Ambient.stop()
+                MySounds.remove(act, w)
             }
             )
     }
