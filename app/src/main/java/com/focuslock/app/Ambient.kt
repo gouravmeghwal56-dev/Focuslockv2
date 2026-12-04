@@ -213,6 +213,14 @@ object Ambient {
         }
     }
 
+    /** Loop / play-once toggle chalte hue file par bhi turant lage. */
+    fun setLooping(v: Boolean) {
+        try {
+            player?.isLooping = v
+        } catch (e: Exception) {
+        }
+    }
+
     private fun fadeOutPlayer() {
         pTarget = 0f
         main.removeCallbacks(fadeRun)
@@ -258,8 +266,15 @@ object Ambient {
             player = p
             p.setAudioAttributes(attrs)
             p.setDataSource(c, Uri.parse(item.uri))
-            p.isLooping = true
+            p.isLooping = MySounds.loop(c)
             p.setVolume(0f, 0f)
+            p.setOnCompletionListener {
+                // sirf tab aata hai jab "play once" ho: file khatam, sound band, audio focus wapas
+                if (g == playerGen) {
+                    customMode = OFF
+                    releasePlayer()
+                }
+            }
             p.setOnPreparedListener { mp ->
                 if (g == playerGen && customMode != OFF) {
                     try {
