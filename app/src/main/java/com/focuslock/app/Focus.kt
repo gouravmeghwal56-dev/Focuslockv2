@@ -321,7 +321,8 @@ class RainView(
         onMenu()
     }
 
-    init {
+        init {
+        Ambient.bind(ctx)
         load()
     }
 
@@ -365,7 +366,7 @@ class RainView(
             playing() -> "TAP TO STOP"
             else -> "TAP TO PLAY"
         }
-        onLabel(it.name + "  \u00B7  " + hint)
+        onLabel((if (it.name.length > 14) it.name.take(14) + "\u2026" else it.name) + "  \u00B7  " + hint)
     }
 
     private fun refreshMedia() {
