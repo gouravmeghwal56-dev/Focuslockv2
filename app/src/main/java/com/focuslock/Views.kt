@@ -501,6 +501,9 @@ class PixelClockView(ctx: Context) : AssembleView(ctx) {
     private fun drawDigit(c: Canvas, d: Int, x: Float, y: Float, dw: Float, dh: Float, t: Float) {
         val m = masks[d]
         val r = t * 0.28f
+        // "1" sirf do right-side bars se banta hai: use box ke beech mein lao, warna gap dikhta hai
+        @Suppress("NAME_SHADOWING")
+        val x = if (d == 1) x - (dw - t) / 2f else x
         if ('a' in m) box(c, x, y, dw, t, r)
         if ('b' in m) box(c, x + dw - t, y, t, dh / 2f + t / 2f, r)
         if ('c' in m) box(c, x + dw - t, y + dh / 2f - t / 2f, t, dh / 2f + t / 2f, r)
