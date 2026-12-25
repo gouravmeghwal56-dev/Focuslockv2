@@ -824,24 +824,122 @@ object ScheduleUi {
         dlg.window?.setLayout(minOf(width, a.resources.displayMetrics.widthPixels), a.WRAP)
     }
 
-    /** Ek saath kai apps chunne wali list (chune hue upar). */
+    /** Ek saath kai apps chunne wali list: icons, search, landscape mein do column (chune hue upar). */
     private fun pickApps(a: MainActivity, title: String, have: Set<String>, back: () -> Unit, save: (Set<String>) -> Unit) {
         val pm = a.packageManager
         val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val apps = pm.queryIntentActivities(i, 0)
-            .map { Pair(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
-            .filter { it.second != a.packageName && it.second != "com.android.settings" }
-            .distinctBy { it.second }
-            .sortedWith(compareBy<Pair<String, String>>({ it.second !in have }, { it.first.lowercase() }))
-        val names = Array(apps.size) { apps[it].first }
-        val checked = BooleanArray(apps.size) { apps[it].second in have }
-        AlertDialog.Builder(a)
-            .setTitle(title)
-            .setMultiChoiceItems(names, checked) { _, k, v -> checked[k] = v }
-            .setPositiveButton("Save") { _, _ ->
-                save(apps.indices.filter { checked[it] }.map { apps[it].second }.toSet())
+            .filter { it.activityInfo.packageName != a.packageName && it.activityInfo.packageName != "com.android.settings" }
+            .distinctBy { it.activityInfo.packageName }
+            .map { Triple(it.loadLabel(pm).toString(), it.activityInfo.packageName, it.loadIcon(pm)) }
+            .sortedWith(compareBy<Triple<String, String, android.graphics.drawable.Drawable>>({ it.second !in have }, { it.first.lowercase() }))
+        val picked = HashSet(apps.map { it.second }.filter { it in have })
+        var shown = apps
+        val land = a.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val soft = (C_ORANGE and 0x00FFFFFF) or 0x1F000000
+
+        val count = text(a, "", 13f, Color.WHITE, true)
+        count.background = a.rounded(C_ORANGE, 14)
+        count.setPadding(a.dp(12), a.dp(5), a.dp(12), a.dp(5))
+        fun showCount() { count.text = "${picked.size} selected" }
+
+        val adapter = object : android.widget.BaseAdapter() {
+            override fun getCount() = shown.size
+            override fun getItem(position: Int): Any = shown[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                val app = shown[position]
+                val on = app.second in picked
+                val item = LinearLayout(a)
+                item.gravity = Gravity.CENTER_VERTICAL
+                item.background = a.rounded(if (on) soft else C_CARD, 18)
+                item.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10))
+                val iv = android.widget.ImageView(a)
+                iv.setImageDrawable(app.third)
+                item.addView(iv, LinearLayout.LayoutParams(a.dp(34), a.dp(34)))
+                val name = text(a, app.first, 15f, C_TXT, on)
+                name.maxLines = 1
+                name.ellipsize = android.text.TextUtils.TruncateAt.END
+                name.setPadding(a.dp(12), 0, a.dp(8), 0)
+                item.addView(name, LinearLayout.LayoutParams(0, a.WRAP, 1f))
+                val tick = text(a, if (on) "✓" else "", 13f, Color.WHITE, true)
+                tick.gravity = Gravity.CENTER
+                tick.background = a.rounded(if (on) C_ORANGE else C_TILE, 12)
+                item.addView(tick, LinearLayout.LayoutParams(a.dp(24), a.dp(24)))
+                return item
             }
-            .setNegativeButton("Cancel") { _, _ -> back() }
-            .show()
+        }
+
+        val grid = android.widget.GridView(a)
+        grid.numColumns = if (land) 2 else 1
+        grid.horizontalSpacing = a.dp(8)
+        grid.verticalSpacing = a.dp(6)
+        grid.selector = ColorDrawable(Color.TRANSPARENT)
+        grid.adapter = adapter
+        grid.setOnItemClickListener { _, _, pos, _ ->
+            val p = shown[pos].second
+            if (!picked.remove(p)) picked.add(p)
+            showCount()
+            adapter.notifyDataSetChanged()
+        }
+
+        val search = android.widget.EditText(a)
+        search.hint = "Search apps"
+        search.textSize = 15f
+        search.setTextColor(C_TXT)
+        search.setHintTextColor(a.C_DIMTXT)
+        search.setSingleLine()
+        search.imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        search.background = a.rounded(C_TILE, 18)
+        search.setPadding(a.dp(16), a.dp(10), a.dp(16), a.dp(10))
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(q: CharSequence?, start: Int, c: Int, after: Int) {}
+            override fun onTextChanged(q: CharSequence?, start: Int, before: Int, c: Int) {}
+            override fun afterTextChanged(q: android.text.Editable?) {
+                val key = q.toString().trim()
+                shown = apps.filter { it.first.contains(key, true) }
+                adapter.notifyDataSetChanged()
+            }
+        })
+
+        val root = LinearLayout(a)
+        root.orientation = LinearLayout.VERTICAL
+        root.background = a.rounded(C_CARD, 28)
+        root.setPadding(a.dp(20), a.dp(18), a.dp(20), a.dp(18))
+        val head = LinearLayout(a)
+        head.gravity = Gravity.CENTER_VERTICAL
+        head.addView(text(a, title, 21f, C_TXT, true), LinearLayout.LayoutParams(0, a.WRAP, 1f))
+        head.addView(count)
+        root.addView(head)
+        val slp = LinearLayout.LayoutParams(a.MATCH, a.WRAP)
+        slp.topMargin = a.dp(12)
+        root.addView(search, slp)
+        val high = minOf(a.dp(330), a.resources.displayMetrics.heightPixels / 2)
+        val glp = LinearLayout.LayoutParams(a.MATCH, high)
+        glp.topMargin = a.dp(10)
+        root.addView(grid, glp)
+
+        val dlg = AlertDialog.Builder(a).setView(root).create()
+        val btns = LinearLayout(a)
+        val bl = LinearLayout.LayoutParams(0, a.WRAP, 1f)
+        bl.rightMargin = a.dp(6)
+        val br = LinearLayout.LayoutParams(0, a.WRAP, 1f)
+        br.leftMargin = a.dp(6)
+        btns.addView(button(a, "Cancel", C_LINE, C_TXT) { dlg.cancel() }, bl)
+        btns.addView(button(a, "Save", C_ORANGE, Color.WHITE) {
+            dlg.dismiss()
+            save(picked.toSet())
+        }, br)
+        val blp = LinearLayout.LayoutParams(a.MATCH, a.WRAP)
+        blp.topMargin = a.dp(14)
+        root.addView(btns, blp)
+
+        showCount()
+        dlg.setOnCancelListener { back() }
+        dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dlg.window?.setGravity(Gravity.CENTER)
+        dlg.show()
+        val wide = a.dp(if (land) 600 else 340)
+        dlg.window?.setLayout(minOf(wide, a.resources.displayMetrics.widthPixels), a.WRAP)
     }
 }
