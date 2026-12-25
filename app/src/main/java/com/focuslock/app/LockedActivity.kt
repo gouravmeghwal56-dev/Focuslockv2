@@ -66,7 +66,8 @@ class LockedActivity : Activity() {
         root.setBackgroundColor(C_BG)
         root.setPadding(d(32), d(32), d(32), d(32))
 
-        root.addView(ScheduleIconView(this, ScheduleIconView.LOCK, C_ORANGE), LinearLayout.LayoutParams(d(76), d(76)))
+        val icon = if (sleep) ScheduleIconView.MOON else ScheduleIconView.LOCK
+        root.addView(ScheduleIconView(this, icon, C_ORANGE), LinearLayout.LayoutParams(d(76), d(76)))
 
         val title = TextView(this)
         title.text = if (sleep) "Sleep Lock" else "Study First"
@@ -79,7 +80,7 @@ class LockedActivity : Activity() {
         root.addView(title, tl)
 
         val sub = TextView(this)
-        sub.text = msg
+        sub.text = if (sleep) "Opens at " + clock12(Schedule.sleepEnd(this)) else msg
         sub.textSize = 18f
         sub.setTextColor(Color.parseColor("#A9A2A0"))
         sub.gravity = Gravity.CENTER
