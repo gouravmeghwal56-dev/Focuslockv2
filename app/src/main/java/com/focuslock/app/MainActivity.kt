@@ -65,7 +65,9 @@ class MainActivity : Activity() {
     private val iconCache = HashMap<String, Drawable?>()
     private var allApps: List<App> = emptyList()
     private var tab = 0
-    private var durMin = 180
+    internal var durMin = 180
+    internal var untilAt = 0L   // "Until" mode ka end time (0 = normal duration mode)
+    private lateinit var endsText: TextView
     private var bagSel = 0
     private var lastRunning = false
     private var isWide = true
@@ -113,7 +115,6 @@ class MainActivity : Activity() {
 
     fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_LONG).show()
-    private fun fmt(min: Int) = String.format("%02d:%02d", min / 60, min % 60)
     private fun locked() = Store.active(this) && Store.strict(this)
     private fun lockedToast() = toast("Strict mode is ON, can't change right now")
 
@@ -131,7 +132,7 @@ class MainActivity : Activity() {
         return g
     }
 
-    private fun twoLine(top: String, bottom: String): CharSequence {
+    internal fun twoLine(top: String, bottom: String): CharSequence {
         val sb = SpannableStringBuilder()
         sb.append(top)
         sb.setSpan(AbsoluteSizeSpan(34, true), 0, top.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -247,7 +248,7 @@ class MainActivity : Activity() {
     // Step 1: Accessibility settings (FocusLock highlight) -> user toggle try kare
     // Step 2: agar toggle locked raha: App info + "3 dots > Allow restricted settings" batao
     // Step 3: wapas aane par Accessibility settings dobara khol do
-    private fun guidePrefs() = getSharedPreferences("focuslock_ui", MODE_PRIVATE)
+    internal fun guidePrefs() = getSharedPreferences("focuslock_ui", MODE_PRIVATE)
     private var guideDlg: AlertDialog? = null
 
     /** Accessibility settings kholo aur FocusLock wali row highlight karne ki koshish (har phone par nahi chalti). */
@@ -763,6 +764,7 @@ class MainActivity : Activity() {
             if (Store.active(this)) {
                 toast("Can't change while a session is running")
             } else {
+                untilAt = 0L
                 durMin = 180
                 refreshDur(false)
                 updateLeft()
@@ -805,6 +807,12 @@ class MainActivity : Activity() {
         content.addView(schedView, LinearLayout.LayoutParams(MATCH, 0, 1f))
         content.addView(glassView, LinearLayout.LayoutParams(MATCH, 0, 1f))
         content.addView(detoxBox, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        endsText = TextView(this)
+        endsText.gravity = Gravity.CENTER
+        endsText.textSize = 15f
+        endsText.setTextColor(C_DIMTXT)
+        endsText.setPadding(0, 0, 0, dp(12))
+        content.addView(endsText, LinearLayout.LayoutParams(MATCH, WRAP))
         content.addView(controls, LinearLayout.LayoutParams(MATCH, WRAP))
         content.addView(dots, LinearLayout.LayoutParams(MATCH, dp(30)))
         val capLp = LinearLayout.LayoutParams(MATCH, WRAP)
@@ -936,7 +944,7 @@ class MainActivity : Activity() {
         return sum.toInt()
     }
 
-    private fun updateLeft() {
+    internal fun updateLeft() {
         leftCard.visibility = if (tab == 3) View.GONE else View.VISIBLE
         val onSchedule = tab == 2 && LimitsUi.subTab == 0
         pc.visibility = if (tab == 1 || tab == 2 || tab == 4) View.GONE else View.VISIBLE
@@ -953,6 +961,12 @@ class MainActivity : Activity() {
         pillIcon.kind = tabKinds[tab]
         pillIcon.invalidate()
         pillText.text = tabNames[tab]
+        syncUntil()
+        endsText.visibility = if (tab == 0) View.VISIBLE else View.GONE
+        val end = if (Store.sessionOn(this)) Store.until(this)
+            else if (untilAt > 0L) untilAt
+            else System.currentTimeMillis() + durMin * 60_000L
+        endsText.text = "Ends at " + timeOf(end) + if (isToday(end)) "" else " tomorrow"
 
         when (tab) {
             0 -> {
@@ -988,12 +1002,12 @@ class MainActivity : Activity() {
     }
 
     // ---------- Page 0: Timer ----------
-    private fun refreshDur(fromRuler: Boolean) {
-        styleTile(t15, durMin == 15)
-        styleTile(t45, durMin == 45)
-        styleTile(t180, durMin == 180)
-        val preset = durMin == 15 || durMin == 45 || durMin == 180
-        tCustom?.text = twoLine(fmt(durMin), "Custom")
+    internal fun refreshDur(fromRuler: Boolean) {
+        styleTile(t15, untilAt == 0L && durMin == 15)
+        styleTile(t45, untilAt == 0L && durMin == 45)
+        styleTile(t180, untilAt == 0L && durMin == 180)
+        val preset = isPreset()
+        tCustom?.text = customText()
         styleTile(tCustom, !preset)
         if (!fromRuler) animateRuler(durMin)
     }
@@ -1026,10 +1040,11 @@ class MainActivity : Activity() {
     }
 
     private fun durTile(min: Int, top: String, bottom: String): TextView {
-        return tile(twoLine(top, bottom), durMin == min) {
+        return tile(twoLine(top, bottom), untilAt == 0L && durMin == min) {
             if (locked()) {
                 lockedToast()
             } else {
+                untilAt = 0L
                 durMin = min
                 refreshDur(false)
                 updateLeft()
@@ -1047,196 +1062,10 @@ class MainActivity : Activity() {
             ruler?.shake()
             return
         }
+        untilAt = 0L
         durMin = n
         refreshDur(false)
         updateLeft()
-    }
-
-    private fun customDialog() {
-        val origDur = durMin
-        var confirmed = false
-
-        val root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
-        root.gravity = Gravity.CENTER_HORIZONTAL
-        root.setPadding(dp(22), dp(18), dp(22), dp(16))
-        root.background = rounded(C_BG, 28)
-
-        val title = TextView(this)
-        title.text = "Custom time"
-        title.textSize = 16f
-        title.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        title.setTextColor(C_DARK)
-        root.addView(title, LinearLayout.LayoutParams(WRAP, WRAP))
-
-        // scroll wheels: HRS | MIN  (infinite: 24 -> 00 and 59 -> 00)
-        val wheels = LinearLayout(this)
-        wheels.orientation = LinearLayout.HORIZONTAL
-        wheels.gravity = Gravity.CENTER
-        fun picker(max: Int, cur: Int): android.widget.NumberPicker {
-            val np = android.widget.NumberPicker(this)
-            np.minValue = 0
-            np.maxValue = max
-            np.value = cur
-            np.wrapSelectorWheel = true
-            np.setFormatter { String.format("%02d", it) }
-            np.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-            return np
-        }
-        val ph = picker(24, (durMin / 60).coerceIn(0, 24))
-        val pm = picker(59, if (durMin / 60 >= 24) 0 else durMin % 60)
-        fun label(t: String): TextView {
-            val tv = TextView(this)
-            tv.text = t
-            tv.textSize = 11f
-            tv.letterSpacing = 0.2f
-            tv.setTextColor(C_DIMTXT)
-            tv.gravity = Gravity.CENTER
-            return tv
-        }
-        fun col(lbl: String, np: android.widget.NumberPicker): LinearLayout {
-            val c = LinearLayout(this)
-            c.orientation = LinearLayout.VERTICAL
-            c.gravity = Gravity.CENTER_HORIZONTAL
-            c.addView(label(lbl), LinearLayout.LayoutParams(WRAP, WRAP))
-            c.addView(np, LinearLayout.LayoutParams(dp(90), dp(130)))
-            return c
-        }
-        val sep = TextView(this)
-        sep.text = ":"
-        sep.textSize = 26f
-        sep.setTextColor(C_DARK)
-        sep.gravity = Gravity.CENTER
-        wheels.addView(col("HRS", ph), LinearLayout.LayoutParams(WRAP, WRAP))
-        wheels.addView(sep, LinearLayout.LayoutParams(dp(28), WRAP))
-        wheels.addView(col("MIN", pm), LinearLayout.LayoutParams(WRAP, WRAP))
-        val wLp = LinearLayout.LayoutParams(WRAP, WRAP)
-        wLp.topMargin = dp(6)
-        root.addView(wheels, wLp)
-
-        val ok = TextView(this)
-        fun total() = ph.value * 60 + pm.value
-
-        fun refresh() {
-            // 24h = max, so minutes must be 00 there
-            if (ph.value == 24 && pm.value != 0) pm.value = 0
-            val t = total()
-            ok.alpha = if (t in 1..1440) 1f else 0.4f
-            // live update on the main page behind the dialog
-            if (t in 1..1440 && t != durMin) {
-                durMin = t
-                refreshDur(false)
-                updateLeft()
-            }
-        }
-        ph.setOnValueChangedListener { _, _, nv ->
-            if (nv == 24) pm.value = 0
-            refresh()
-        }
-        pm.setOnValueChangedListener { _, _, _ ->
-            if (ph.value == 24) pm.value = 0
-            refresh()
-        }
-
-        // quick chips: +5m +10m +30m +1h
-        val chips = LinearLayout(this)
-        chips.orientation = LinearLayout.HORIZONTAL
-        chips.gravity = Gravity.CENTER
-        for ((txt, add) in listOf("+5m" to 5, "+10m" to 10, "+30m" to 30, "+1h" to 60)) {
-            val ch = TextView(this)
-            ch.text = txt
-            ch.textSize = 14f
-            ch.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            ch.setTextColor(C_DARK)
-            ch.gravity = Gravity.CENTER
-            ch.background = rounded(C_TILE, 18)
-            ch.setOnClickListener {
-                val t = (total() + add).coerceAtMost(1440)
-                ph.value = t / 60
-                pm.value = if (t >= 1440) 0 else t % 60
-                refresh()
-            }
-            val lp = LinearLayout.LayoutParams(dp(62), dp(38))
-            lp.leftMargin = dp(4)
-            lp.rightMargin = dp(4)
-            chips.addView(ch, lp)
-        }
-        val cLp = LinearLayout.LayoutParams(WRAP, WRAP)
-        cLp.topMargin = dp(10)
-        root.addView(chips, cLp)
-
-        val hint = TextView(this)
-        hint.text = "Max 24 hours"
-        hint.textSize = 12f
-        hint.setTextColor(C_DIMTXT)
-        hint.gravity = Gravity.CENTER
-        val hLp = LinearLayout.LayoutParams(WRAP, WRAP)
-        hLp.topMargin = dp(8)
-        root.addView(hint, hLp)
-
-        val dlg = AlertDialog.Builder(this).setView(root).create()
-
-        val btns = LinearLayout(this)
-        btns.orientation = LinearLayout.HORIZONTAL
-        btns.gravity = Gravity.CENTER
-        val cancel = TextView(this)
-        cancel.text = "Cancel"
-        cancel.textSize = 15f
-        cancel.setTextColor(C_DARK)
-        cancel.gravity = Gravity.CENTER
-        cancel.background = rounded(C_TILE, 24)
-        cancel.setOnClickListener { dlg.dismiss() }
-        ok.text = "Set"
-        ok.textSize = 15f
-        ok.typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        ok.setTextColor(Color.WHITE)
-        ok.gravity = Gravity.CENTER
-        ok.background = rounded(C_PRIMARY, 24)
-        ok.setOnClickListener {
-            val t = total()
-            if (t in 1..1440) {
-                confirmed = true
-                dlg.dismiss()
-            } else {
-                toast("Pick between 1 minute and 24 hours")
-            }
-        }
-        val b1 = LinearLayout.LayoutParams(dp(110), dp(48))
-        b1.rightMargin = dp(8)
-        btns.addView(cancel, b1)
-        btns.addView(ok, LinearLayout.LayoutParams(dp(130), dp(48)))
-        val bLp = LinearLayout.LayoutParams(WRAP, WRAP)
-        bLp.topMargin = dp(14)
-        root.addView(btns, bLp)
-
-        // cancel / tap outside => put the old duration back
-        dlg.setOnDismissListener {
-            if (!confirmed && durMin != origDur) {
-                durMin = origDur
-                refreshDur(false)
-                updateLeft()
-            }
-        }
-
-        refresh()
-        dlg.window?.let { w ->
-            w.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
-            // keep the page behind visible so the live update can be seen
-            w.setDimAmount(0.12f)
-            val land = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-            if (land) {
-                w.setGravity(Gravity.END or Gravity.CENTER_VERTICAL)
-                val lp = w.attributes
-                lp.x = dp(80)
-                w.attributes = lp
-            } else {
-                w.setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-                val lp = w.attributes
-                lp.y = dp(24)
-                w.attributes = lp
-            }
-        }
-        dlg.show()
     }
 
     private fun toggleStrict() {
@@ -1259,8 +1088,8 @@ class MainActivity : Activity() {
         val a = durTile(15, "15", "Minutes")
         val b = durTile(45, "45", "Minutes")
         val c = durTile(180, "3", "Hours")
-        val preset = durMin == 15 || durMin == 45 || durMin == 180
-        val d = tile(twoLine(fmt(durMin), "Custom"), !preset) {
+        val preset = isPreset()
+        val d = tile(customText(), !preset) {
             if (locked()) lockedToast() else customDialog()
         }
         t15 = a
@@ -1268,9 +1097,9 @@ class MainActivity : Activity() {
         t180 = c
         tCustom = d
         styleTile(d, !preset)
-        styleTile(a, durMin == 15)
-        styleTile(b, durMin == 45)
-        styleTile(c, durMin == 180)
+        styleTile(a, untilAt == 0L && durMin == 15)
+        styleTile(b, untilAt == 0L && durMin == 45)
+        styleTile(c, untilAt == 0L && durMin == 180)
 
         val tilesCol = LinearLayout(this)
         tilesCol.orientation = LinearLayout.VERTICAL
@@ -1281,6 +1110,7 @@ class MainActivity : Activity() {
 
         rulerAnim?.cancel()
         val rl = RulerView(this) { m ->
+            untilAt = 0L
             durMin = m
             rulerShown = m.toFloat()
             refreshDur(true)
@@ -1364,8 +1194,16 @@ class MainActivity : Activity() {
             toast("Turn Accessibility ON first")
             return
         }
-        val go = {
+        val go = go@{
+            if (untilAt > 0L) {
+                if (minsTo(untilAt) < 1) {
+                    toast("That time has passed, pick again")
+                    return@go
+                }
+                durMin = minsTo(untilAt)
+            }
             Store.startSession(this, durMin.toLong())
+            untilAt = 0L
             render()
             updateLeft()
             syncFocus()
