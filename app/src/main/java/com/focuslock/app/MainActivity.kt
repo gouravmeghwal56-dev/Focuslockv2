@@ -370,7 +370,7 @@ class MainActivity : Activity() {
         body.orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
 
         val left = buildLeft()
-        host = FrameLayout(this)
+        host = SwipeHost(this)
         host.clipChildren = true
         host.clipToPadding = true
         val rail = buildRail(wide)
