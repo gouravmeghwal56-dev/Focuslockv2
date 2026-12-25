@@ -477,7 +477,10 @@ class PixelClockView(ctx: Context) : AssembleView(ctx) {
         val t = dw * 0.30f
         val gap = dw * 0.10f
         val colonW = dw * 0.32f
-        val total = dw * 4f + colonW + gap * 4f
+        // "1" patla hota hai, isliye use kam jagah do aur poora time beech mein rakho
+        val oneW = t + dw * 0.24f
+        var total = colonW + gap * 4f
+        for (i in 0 until 4) total += if (text[i] == '1') oneW else dw
         var x = (w - total) / 2f
         val y = (h - dh) / 2f + dyShift
         for (i in 0 until 4) {
@@ -487,9 +490,13 @@ class PixelClockView(ctx: Context) : AssembleView(ctx) {
                 box(canvas, x + (colonW - cs) / 2f, y + dh * 0.64f, cs, cs, cs * 0.25f)
                 x += colonW + gap
             }
-            drawDigit(canvas, text[i] - '0', x, y, dw, dh, t)
-            if (seams) seamLines(canvas, x, y, dw, dh)
-            x += dw + gap
+            val d = text[i] - '0'
+            val bw = if (d == 1) oneW else dw
+            // "1" ke bars digit ke right mein hote hain, unhe apni chhoti jagah ke beech mein lao
+            val dx = if (d == 1) x + (bw - t) / 2f - (dw - t) else x
+            drawDigit(canvas, d, dx, y, dw, dh, t)
+            if (seams) seamLines(canvas, x, y, bw, dh)
+            x += bw + gap
         }
     }
 
@@ -501,9 +508,6 @@ class PixelClockView(ctx: Context) : AssembleView(ctx) {
     private fun drawDigit(c: Canvas, d: Int, x: Float, y: Float, dw: Float, dh: Float, t: Float) {
         val m = masks[d]
         val r = t * 0.28f
-        // "1" sirf do right-side bars se banta hai: use box ke beech mein lao, warna gap dikhta hai
-        @Suppress("NAME_SHADOWING")
-        val x = if (d == 1) x - (dw - t) / 2f else x
         if ('a' in m) box(c, x, y, dw, t, r)
         if ('b' in m) box(c, x + dw - t, y, t, dh / 2f + t / 2f, r)
         if ('c' in m) box(c, x + dw - t, y + dh / 2f - t / 2f, t, dh / 2f + t / 2f, r)
