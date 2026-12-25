@@ -19,7 +19,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
-import android.widget.NumberPicker
+import android.widget.ScrollView
 import android.widget.TextView
 import java.util.Calendar
 
@@ -451,7 +451,13 @@ object ScheduleUi {
         })
 
         val sleepSub = if (Schedule.sleepOn(a)) {
-            "On · ${clock12(Schedule.sleepStart(a))} to ${clock12(Schedule.sleepEnd(a))}"
+            val from = Schedule.sleepStart(a)
+            val to = Schedule.sleepEnd(a)
+            if (Schedule.sleepingNow(a)) {
+                "On until ${clock12(to)}"
+            } else {
+                "Starts in ${Limits.fmtMin((from - Schedule.nowMin() + 1440) % 1440)} · ${clock12(from)} to ${clock12(to)}"
+            }
         } else {
             "Lock everything while you sleep"
         }
@@ -617,152 +623,175 @@ object ScheduleUi {
 
     // ---------- Sleep Lock ----------
 
-    private fun sleepDialog(a: MainActivity) {
+    /** Ek hi popup: ring se dono time, saath mein allowed apps aur On / Off. Save dabane par hi badalta hai. */
+    private fun sleepDialog(a: MainActivity, from: Int = Schedule.sleepStart(a), to: Int = Schedule.sleepEnd(a)) {
         val on = Schedule.sleepOn(a)
-        val s = Schedule.sleepStart(a)
-        val e = Schedule.sleepEnd(a)
+        var s = from
+        var e = to
+        val land = a.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
 
-        val pair = LinearLayout(a)
-        pair.orientation = LinearLayout.HORIZONTAL
-        val l = LinearLayout.LayoutParams(0, a.WRAP, 1f)
-        l.rightMargin = a.dp(6)
-        val r = LinearLayout.LayoutParams(0, a.WRAP, 1f)
-        r.leftMargin = a.dp(6)
-        pair.addView(row(a, "Sleep", clock12(s), 24f, ScheduleIconView.MOON) {
-            cur?.dismiss()
-            pickTime(a, "Sleep time", s, { Schedule.inWindow(it, e) }) { Schedule.setSleepStart(a, it) }
-        }, l)
-        pair.addView(row(a, "Wake up", clock12(e), 24f, ScheduleIconView.SUN) {
-            cur?.dismiss()
-            pickTime(a, "Wake up time", e, { Schedule.inWindow(s, it) }) { Schedule.setSleepEnd(a, it) }
-        }, r)
+        val sTime = text(a, "", 22f, C_TXT, true)
+        val eTime = text(a, "", 22f, C_TXT, true)
+        val info = text(a, "", 14f, a.C_DIMTXT, false)
+        info.gravity = Gravity.CENTER
+        val main = text(a, "", 16f, Color.WHITE, true)
+        lateinit var ring: SleepRingView
 
-        val total = (e - s + 1440) % 1440
-        val lockNow = Schedule.inWindow(s, e)
-        val info = when {
-            total == 0 -> "Sleep and wake up time are the same"
-            total > 720 -> "${Limits.fmtMin(total)} is very long. Check AM / PM"
-            lockNow -> "This time is now: locked until ${clock12(e)}"
-            else -> "Starts in ${Limits.fmtMin((s - Schedule.nowMin() + 1440) % 1440)} · ${Limits.fmtMin(total)} of sleep"
-        }
-        val warn = total == 0 || total > 720
-
-        val body = listOf(
-            pair,
-            text(a, info, 14f, if (warn) C_ORANGE else a.C_DIMTXT, warn),
-            row(a, "Allowed apps", appNames(a, Schedule.sleepApps(a)), 18f) {
-                cur?.dismiss()
-                pickApps(a, "Allowed at night", Schedule.sleepApps(a), { sleepDialog(a) }) {
-                    Schedule.setSleepApps(a, it)
-                    a.onLimitsTabChanged()
-                    sleepDialog(a)
-                }
-            },
-            text(a, "Everything else is locked from sleep time until wake up. Phone and Camera always work.", 13f, a.C_DIMTXT, false)
-        )
-        sheet(a, "Sleep Lock", on, body, if (on) "Turn off" else if (lockNow) "Lock now" else "Turn on") {
-            if (on) {
-                Schedule.setSleepOn(a, false)
-                a.onLimitsTabChanged()
-            } else if (!a.accEnabled()) {
-                a.toast("Turn Accessibility ON first")
+        fun refresh() {
+            sTime.text = clock12(s)
+            eTime.text = clock12(e)
+            val now = Schedule.inWindow(s, e)
+            info.text = if (now) {
+                "This time is now: locked until ${clock12(e)}"
             } else {
-                Schedule.setSleepOn(a, true)
-                a.onLimitsTabChanged()
+                "Starts in ${Limits.fmtMin((s - Schedule.nowMin() + 1440) % 1440)}"
+            }
+            main.text = when {
+                on && now -> "Save · locks now"
+                on -> "Save"
+                now -> "Lock now"
+                else -> "Turn on"
             }
         }
-    }
+        ring = SleepRingView(a, s, e) { ns, ne ->
+            s = ns
+            e = ne
+            refresh()
+        }
 
-    /** 12 ghante wala picker: Hour, Minute aur bade AM / PM button. */
-    private fun pickTime(a: MainActivity, title: String, start: Int, locksNow: (Int) -> Boolean, save: (Int) -> Unit) {
-        var pm = start >= 720
+        // Sleep / Wake up box: neeche -5 aur +5 se exact time
+        fun timeBox(label: String, icon: Int, value: TextView, step: (Int) -> Unit): View {
+            val box = LinearLayout(a)
+            box.orientation = LinearLayout.VERTICAL
+            box.gravity = Gravity.CENTER_HORIZONTAL
+            box.background = a.rounded((C_ORANGE and 0x00FFFFFF) or 0x1F000000, 18)
+            box.setPadding(a.dp(8), a.dp(10), a.dp(8), a.dp(10))
+            val head = LinearLayout(a)
+            head.gravity = Gravity.CENTER
+            val ip = LinearLayout.LayoutParams(a.dp(16), a.dp(16))
+            ip.rightMargin = a.dp(6)
+            head.addView(ScheduleIconView(a, icon, C_ORANGE), ip)
+            head.addView(text(a, label, 12f, a.C_DIMTXT, false))
+            box.addView(head)
+            box.addView(value)
+            val steps = LinearLayout(a)
+            for ((name, d) in listOf("−5" to -5, "+5" to 5)) {
+                val chip = button(a, name, C_CARD, C_TXT) { step(d) }
+                chip.textSize = 13f
+                chip.setPadding(0, a.dp(6), 0, a.dp(6))
+                val lp = LinearLayout.LayoutParams(a.dp(52), a.WRAP)
+                lp.setMargins(a.dp(3), a.dp(6), a.dp(3), 0)
+                steps.addView(chip, lp)
+            }
+            box.addView(steps)
+            return box
+        }
+        fun move(ns: Int, ne: Int) {
+            if (ns == ne) return
+            s = ns
+            e = ne
+            ring.set(s, e)
+            refresh()
+        }
+        val pair = LinearLayout(a)
+        val l = LinearLayout.LayoutParams(0, a.WRAP, 1f)
+        l.rightMargin = a.dp(5)
+        val r = LinearLayout.LayoutParams(0, a.WRAP, 1f)
+        r.leftMargin = a.dp(5)
+        pair.addView(timeBox("Sleep", ScheduleIconView.MOON, sTime) { move((s + it + 1440) % 1440, e) }, l)
+        pair.addView(timeBox("Wake up", ScheduleIconView.SUN, eTime) { move(s, (e + it + 1440) % 1440) }, r)
+
+        fun save() {
+            Schedule.setSleepStart(a, s)
+            Schedule.setSleepEnd(a, e)
+        }
+        val apps = row(a, "Allowed apps", appNames(a, Schedule.sleepApps(a)), 17f) {
+            cur?.dismiss()
+            pickApps(a, "Allowed at night", Schedule.sleepApps(a), { sleepDialog(a, s, e) }) {
+                Schedule.setSleepApps(a, it)
+                a.onLimitsTabChanged()
+                sleepDialog(a, s, e)
+            }
+        }
+
+        main.gravity = Gravity.CENTER
+        main.background = a.rounded(C_ORANGE, 20)
+        main.setPadding(0, a.dp(14), 0, a.dp(14))
+        main.setOnClickListener {
+            cur?.dismiss()
+            save()
+            if (!on) {
+                if (!a.accEnabled()) {
+                    a.toast("Turn Accessibility ON first")
+                } else {
+                    Schedule.setSleepOn(a, true)
+                    // reminder notification ke liye permission
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        a.requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 41)
+                    }
+                }
+            }
+            a.onLimitsTabChanged()
+        }
+        pressEffect(main)
+        val other = button(a, if (on) "Turn off" else "Save", C_LINE, C_TXT) {
+            cur?.dismiss()
+            if (on) Schedule.setSleepOn(a, false) else save()
+            a.onLimitsTabChanged()
+        }
+        val btns = LinearLayout(a)
+        val bl = LinearLayout.LayoutParams(0, a.WRAP, 1f)
+        bl.rightMargin = a.dp(5)
+        val br = LinearLayout.LayoutParams(0, a.WRAP, 1f)
+        br.leftMargin = a.dp(5)
+        btns.addView(other, bl)
+        btns.addView(main, br)
+
+        val head = LinearLayout(a)
+        head.gravity = Gravity.CENTER_VERTICAL
+        head.addView(text(a, "Sleep Lock", 22f, C_TXT, true), LinearLayout.LayoutParams(0, a.WRAP, 1f))
+        val tag = text(a, if (on) "ON" else "OFF", 13f, if (on) Color.WHITE else a.C_DIMTXT, true)
+        tag.setPadding(a.dp(12), a.dp(5), a.dp(12), a.dp(5))
+        tag.background = a.rounded(if (on) C_ORANGE else C_LINE, 14)
+        head.addView(tag)
+
+        val side = LinearLayout(a)
+        side.orientation = LinearLayout.VERTICAL
+        fun add(v: View, top: Int) {
+            val lp = LinearLayout.LayoutParams(a.MATCH, a.WRAP)
+            lp.topMargin = a.dp(top)
+            side.addView(v, lp)
+        }
+        add(pair, 12)
+        add(apps, 10)
+        add(info, 10)
+        add(btns, 12)
+
         val root = LinearLayout(a)
         root.orientation = LinearLayout.VERTICAL
-        root.gravity = Gravity.CENTER_HORIZONTAL
         root.background = a.rounded(C_CARD, 28)
         root.setPadding(a.dp(22), a.dp(20), a.dp(22), a.dp(20))
-        root.minimumWidth = a.dp(340)
-        root.addView(text(a, title, 20f, C_TXT, true))
-
-        fun wheel(min: Int, max: Int, value: Int): NumberPicker {
-            val np = NumberPicker(a)
-            np.minValue = min
-            np.maxValue = max
-            np.setFormatter { String.format("%02d", it) }
-            np.value = value
-            np.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-            return np
-        }
-        val h12 = (start / 60) % 12
-        val hour = wheel(1, 12, if (h12 == 0) 12 else h12)
-        val minute = wheel(0, 59, start % 60)
-        val wheels = LinearLayout(a)
-        wheels.orientation = LinearLayout.HORIZONTAL
-        wheels.gravity = Gravity.CENTER
-        wheels.addView(hour, LinearLayout.LayoutParams(a.dp(90), a.dp(130)))
-        wheels.addView(text(a, ":", 26f, C_DARK, true))
-        wheels.addView(minute, LinearLayout.LayoutParams(a.dp(90), a.dp(130)))
-        root.addView(wheels)
-
-        fun value() = (hour.value % 12) * 60 + minute.value + if (pm) 720 else 0
-
-        val amBtn = text(a, "AM", 16f, C_TXT, true)
-        val pmBtn = text(a, "PM", 16f, C_TXT, true)
-        val preview = text(a, "", 14f, a.C_DIMTXT, false)
-        val ok = text(a, "Save", 16f, Color.WHITE, true)
-        fun refresh() {
-            for ((btn, sel) in listOf(amBtn to !pm, pmBtn to pm)) {
-                btn.setTextColor(if (sel) Color.WHITE else C_TXT)
-                btn.background = a.rounded(if (sel) C_ORANGE else C_TILE, 18)
-            }
-            val v = value()
-            val note = if (v == 0) " (midnight)" else if (v == 720) " (noon)" else ""
-            preview.text = clock12(v) + note
-            ok.text = if (Schedule.sleepOn(a) && locksNow(v)) "Save · locks now" else "Save"
-        }
-        val half = LinearLayout(a)
-        half.orientation = LinearLayout.HORIZONTAL
-        for (btn in listOf(amBtn, pmBtn)) {
-            btn.gravity = Gravity.CENTER
-            val lp = LinearLayout.LayoutParams(a.dp(86), a.dp(44))
-            lp.setMargins(a.dp(5), 0, a.dp(5), 0)
-            half.addView(btn, lp)
-        }
-        amBtn.setOnClickListener { pm = false; refresh() }
-        pmBtn.setOnClickListener { pm = true; refresh() }
-        hour.setOnValueChangedListener { _, _, _ -> refresh() }
-        minute.setOnValueChangedListener { _, _, _ -> refresh() }
-        root.addView(half)
-
-        val plp = LinearLayout.LayoutParams(a.WRAP, a.WRAP)
-        plp.topMargin = a.dp(10)
-        root.addView(preview, plp)
-
-        val dlg = AlertDialog.Builder(a).setView(root).create()
-        val btns = LinearLayout(a)
-        btns.orientation = LinearLayout.HORIZONTAL
-        val cancel = button(a, "Cancel", C_LINE, C_TXT) { dlg.cancel() }
-        ok.gravity = Gravity.CENTER
-        ok.background = a.rounded(C_ORANGE, 20)
-        ok.setPadding(0, a.dp(14), 0, a.dp(14))
-        ok.setOnClickListener {
-            save(value())
-            dlg.dismiss()
-            a.onLimitsTabChanged()
-            sleepDialog(a)
-        }
-        btns.addView(cancel, LinearLayout.LayoutParams(a.dp(120), a.WRAP))
-        val olp = LinearLayout.LayoutParams(a.dp(170), a.WRAP)
-        olp.leftMargin = a.dp(10)
-        btns.addView(ok, olp)
-        val blp = LinearLayout.LayoutParams(a.WRAP, a.WRAP)
-        blp.topMargin = a.dp(14)
-        root.addView(btns, blp)
+        root.addView(head, LinearLayout.LayoutParams(a.MATCH, a.WRAP))
+        val body = LinearLayout(a)
+        body.orientation = if (land) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        body.gravity = Gravity.CENTER
+        body.addView(ring, LinearLayout.LayoutParams(a.dp(280), a.dp(280)))
+        val sp = LinearLayout.LayoutParams(a.dp(290), a.WRAP)
+        if (land) sp.leftMargin = a.dp(18)
+        body.addView(side, sp)
+        val bp = LinearLayout.LayoutParams(a.MATCH, a.WRAP)
+        bp.topMargin = a.dp(8)
+        root.addView(body, bp)
 
         refresh()
-        dlg.setOnCancelListener { sleepDialog(a) }
+        val scroll = ScrollView(a)
+        scroll.addView(root)
+        val dlg = AlertDialog.Builder(a).setView(scroll).create()
         dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        cur = dlg
         dlg.show()
+        val width = a.dp(if (land) 632 else 334)
+        dlg.window?.setLayout(minOf(width, a.resources.displayMetrics.widthPixels), a.WRAP)
     }
 
     /** Ek saath kai apps chunne wali list (chune hue upar). */
