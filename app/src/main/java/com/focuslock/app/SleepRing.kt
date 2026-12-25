@@ -81,30 +81,54 @@ class SleepRingView(
         paint.color = C_LINE
         for (h in 0 until 24) canvas.drawCircle(px(h * 60, r - band), py(h * 60, r - band), size * 0.005f, paint)
 
+        val grey = Color.rgb(169, 162, 160)
         paint.textAlign = Paint.Align.CENTER
-        paint.typeface = Typeface.DEFAULT
-        paint.textSize = size * 0.042f
-        paint.color = Color.rgb(169, 162, 160)
-        val labels = listOf("12 AM", "6 AM", "12 PM", "6 PM")
-        for (i in 0 until 4) {
-            val m = i * 360
-            val y = py(m, r - band * 1.9f) - (paint.ascent() + paint.descent()) / 2f
-            canvas.drawText(labels[i], px(m, r - band * 1.9f), y, paint)
-        }
+        // ghumate waqt beech mein wahi time bada dikhao, ghante ke naam chhupa do
+        if (drag != NONE) {
+            if (drag == BOTH) {
+                word(canvas, clock12(s), -0.035f, 0.075f, C_TXT, true)
+                word(canvas, "to", 0.025f, 0.042f, grey, false)
+                word(canvas, clock12(e), 0.11f, 0.075f, C_TXT, true)
+            } else {
+                word(canvas, clock12(if (drag == START) s else e), 0.02f, 0.085f, C_TXT, true)
+                word(canvas, if (drag == START) "Sleep" else "Wake up", 0.095f, 0.048f, C_ORANGE, true)
+            }
+        } else {
+            paint.typeface = Typeface.DEFAULT
+            paint.textSize = size * 0.042f
+            paint.color = Color.rgb(169, 162, 160)
+            val labels = listOf("12 AM", "6 AM", "12 PM", "6 PM")
+            for (i in 0 until 4) {
+                val m = i * 360
+                val y = py(m, r - band * 1.45f) - (paint.ascent() + paint.descent()) / 2f
+                canvas.drawText(labels[i], px(m, r - band * 1.45f), y, paint)
+            }
 
-        paint.typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        paint.textSize = size * 0.11f
-        paint.color = C_TXT
-        canvas.drawText(Limits.fmtMin(total), cx, cy + size * 0.02f, paint)
-        paint.typeface = Typeface.DEFAULT
-        paint.textSize = size * 0.045f
-        paint.color = Color.rgb(169, 162, 160)
-        canvas.drawText("sleep", cx, cy + size * 0.09f, paint)
+            word(canvas, Limits.fmtMin(total), 0f, 0.11f, C_TXT, true)
+            word(canvas, "sleep", 0.065f, 0.042f, grey, false)
+            val status = if (Schedule.inWindow(s, e)) {
+                "Locks now"
+            } else {
+                "Starts in " + Limits.fmtMin((s - Schedule.nowMin() + 1440) % 1440)
+            }
+            word(canvas, status, 0.14f, 0.04f, C_ORANGE, false)
+        }
 
         handle(canvas, s, true, drag == START)
         handle(canvas, (s + (total * grow).toInt()) % 1440, false, drag == END)
 
         if (t < 1f) postInvalidateOnAnimation()
+    }
+
+    /** Beech ka text: dy aur size ring ke size ke hisaab se. */
+    private fun word(c: Canvas, text: String, dy: Float, sz: Float, color: Int, bold: Boolean) {
+        val size = minOf(width, height).toFloat()
+        paint.style = Paint.Style.FILL
+        paint.textAlign = Paint.Align.CENTER
+        paint.typeface = if (bold) Typeface.create("sans-serif", Typeface.BOLD) else Typeface.DEFAULT
+        paint.textSize = size * sz
+        paint.color = color
+        c.drawText(text, cx, cy + size * dy, paint)
     }
 
     private fun handle(c: Canvas, min: Int, moon: Boolean, held: Boolean) {
