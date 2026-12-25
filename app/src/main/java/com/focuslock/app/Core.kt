@@ -427,6 +427,7 @@ class BlockService : AccessibilityService() {
     private val schPoll = object : Runnable {
         override fun run() {
             val cur = try { rootInActiveWindow?.packageName?.toString() } catch (e: Exception) { null }
+            SleepSoon.check(this@BlockService)
             if (cur != null && Schedule.sleepingNow(this@BlockService) &&
                 cur != packageName && cur !in alwaysOk && cur !in emergency) {
                 checkSchedule(cur)
