@@ -560,6 +560,43 @@ object ScheduleUi {
         return if (names.size <= 3) names.joinToString(", ") else names.take(3).joinToString(", ") + " +" + (names.size - 3)
     }
 
+    /** "Allowed apps" box: naam ki jagah app icons, zyada hon to "+N". */
+    private fun iconRow(a: MainActivity, label: String, set: Set<String>, onClick: () -> Unit): View {
+        val pm = a.packageManager
+        val apps = set.mapNotNull {
+            try {
+                val info = pm.getApplicationInfo(it, 0)
+                Pair(pm.getApplicationLabel(info).toString(), pm.getApplicationIcon(info))
+            } catch (e: Exception) {
+                null
+            }
+        }.sortedBy { it.first.lowercase() }
+
+        val box = LinearLayout(a)
+        box.orientation = LinearLayout.VERTICAL
+        box.background = a.rounded((C_ORANGE and 0x00FFFFFF) or 0x1F000000, 18)
+        box.setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(12))
+        box.addView(text(a, label, 12f, a.C_DIMTXT, false))
+        val line = LinearLayout(a)
+        line.gravity = Gravity.CENTER_VERTICAL
+        for (app in apps.take(6)) {
+            val iv = android.widget.ImageView(a)
+            iv.setImageDrawable(app.second)
+            iv.contentDescription = app.first
+            val lp = LinearLayout.LayoutParams(a.dp(30), a.dp(30))
+            lp.rightMargin = a.dp(6)
+            line.addView(iv, lp)
+        }
+        if (apps.size > 6) line.addView(text(a, "+${apps.size - 6}", 15f, C_TXT, true))
+        if (apps.isEmpty()) line.addView(text(a, "None", 17f, C_TXT, true))
+        val lp = LinearLayout.LayoutParams(a.MATCH, a.WRAP)
+        lp.topMargin = a.dp(6)
+        box.addView(line, lp)
+        box.setOnClickListener { onClick() }
+        pressEffect(box)
+        return box
+    }
+
     // ---------- Study First ----------
 
     /** ON karne se pehle: locked apps chune hon aur Accessibility ON ho. */
@@ -632,8 +669,6 @@ object ScheduleUi {
 
         val sTime = text(a, "", 22f, C_TXT, true)
         val eTime = text(a, "", 22f, C_TXT, true)
-        val info = text(a, "", 14f, a.C_DIMTXT, false)
-        info.gravity = Gravity.CENTER
         val main = text(a, "", 16f, Color.WHITE, true)
         lateinit var ring: SleepRingView
 
@@ -641,11 +676,6 @@ object ScheduleUi {
             sTime.text = clock12(s)
             eTime.text = clock12(e)
             val now = Schedule.inWindow(s, e)
-            info.text = if (now) {
-                "This time is now: locked until ${clock12(e)}"
-            } else {
-                "Starts in ${Limits.fmtMin((s - Schedule.nowMin() + 1440) % 1440)}"
-            }
             main.text = when {
                 on && now -> "Save · locks now"
                 on -> "Save"
@@ -705,7 +735,7 @@ object ScheduleUi {
             Schedule.setSleepStart(a, s)
             Schedule.setSleepEnd(a, e)
         }
-        val apps = row(a, "Allowed apps", appNames(a, Schedule.sleepApps(a)), 17f) {
+        val apps = iconRow(a, "Allowed apps", Schedule.sleepApps(a)) {
             cur?.dismiss()
             pickApps(a, "Allowed at night", Schedule.sleepApps(a), { sleepDialog(a, s, e) }) {
                 Schedule.setSleepApps(a, it)
@@ -764,7 +794,6 @@ object ScheduleUi {
         }
         add(pair, 12)
         add(apps, 10)
-        add(info, 10)
         add(btns, 12)
 
         val root = LinearLayout(a)
@@ -789,6 +818,7 @@ object ScheduleUi {
         val dlg = AlertDialog.Builder(a).setView(scroll).create()
         dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         cur = dlg
+        dlg.window?.setGravity(Gravity.CENTER)
         dlg.show()
         val width = a.dp(if (land) 632 else 334)
         dlg.window?.setLayout(minOf(width, a.resources.displayMetrics.widthPixels), a.WRAP)
