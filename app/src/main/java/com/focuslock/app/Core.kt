@@ -289,6 +289,7 @@ class BlockService : AccessibilityService() {
         val pkg = e?.packageName?.toString() ?: return
         checkDetox(pkg)
         checkLimit(pkg)
+                if (Auto.check(this)) { performGlobalAction(GLOBAL_ACTION_HOME); return }
         if (e?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         if (pkg == packageName || pkg in alwaysOk) return
         if (pkg in emergency) return
@@ -428,6 +429,7 @@ class BlockService : AccessibilityService() {
         override fun run() {
             val cur = try { rootInActiveWindow?.packageName?.toString() } catch (e: Exception) { null }
             SleepSoon.check(this@BlockService)
+                        if (Auto.check(this@BlockService)) performGlobalAction(GLOBAL_ACTION_HOME)
             if (cur != null && Schedule.sleepingNow(this@BlockService) &&
                 cur != packageName && cur !in alwaysOk && cur !in emergency) {
                 checkSchedule(cur)
