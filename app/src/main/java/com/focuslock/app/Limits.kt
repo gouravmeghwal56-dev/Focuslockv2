@@ -23,7 +23,6 @@ import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.BaseAdapter
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
@@ -369,54 +368,9 @@ object LimitsUi {
         return c
     }
 
-    fun page(a: MainActivity): View {
-        // FrameLayout: upar tabs (fixed height), uske neeche content poori jagah leta hai
-        val outer = FrameLayout(a)
-
-        // ---- top tabs: Schedule | Limits ----
-        val tabs = LinearLayout(a)
-        tabs.orientation = LinearLayout.HORIZONTAL
-        tabs.background = a.rounded(C_CARD, 28)
-        tabs.setPadding(a.dp(5), a.dp(5), a.dp(5), a.dp(5))
-        val names = arrayOf("Schedule", "Limits")
-        for (i in 0..1) {
-            val sel = subTab == i
-            val tab = LinearLayout(a)
-            tab.gravity = Gravity.CENTER
-            val tint = if (sel) Color.WHITE else C_TXT
-            val icon: View = if (i == 0) {
-                ScheduleIconView(a, ScheduleIconView.CALENDAR, tint)
-            } else {
-                LineIconView(a, LineIconView.LAYERS).also { it.tint = tint }
-            }
-            val ilp = LinearLayout.LayoutParams(a.dp(22), a.dp(22))
-            ilp.rightMargin = a.dp(10)
-            tab.addView(icon, ilp)
-            val tv = TextView(a)
-            tv.text = names[i]
-            tv.textSize = 16f
-            tv.typeface = Typeface.create("sans-serif", Typeface.BOLD)
-            tv.setTextColor(tint)
-            tab.addView(tv)
-            tab.background = a.rounded(if (sel) C_ORANGE else Color.TRANSPARENT, 24)
-            tab.setOnClickListener {
-                if (subTab != i) {
-                    subTab = i
-                    a.onLimitsTabChanged()
-                }
-            }
-            val lp = LinearLayout.LayoutParams(0, a.dp(46), 1f)
-            lp.setMargins(a.dp(2), 0, a.dp(2), 0)
-            tabs.addView(tab, lp)
-        }
-        outer.addView(tabs, FrameLayout.LayoutParams(a.MATCH, a.dp(56)))
-
-        val content = if (subTab == 0) ScheduleUi.content(a) else limitsContent(a)
-        val clp = FrameLayout.LayoutParams(a.MATCH, a.MATCH)
-        clp.topMargin = a.dp(64)
-        outer.addView(content, clp)
-        return outer
-    }
+    /** Tabs, sliding pill aur dono pages LimitsPager (Swipe.kt) sambhalta hai. */
+    fun page(a: MainActivity): View =
+        LimitsPager(a) { i -> if (i == 0) ScheduleUi.content(a) else limitsContent(a) }
 
     private fun limitsContent(a: MainActivity): View {
         val sv = ScrollView(a)
