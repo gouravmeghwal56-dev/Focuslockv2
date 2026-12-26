@@ -5,17 +5,19 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import java.util.Calendar
 
@@ -147,12 +149,13 @@ private class AutoIcon(ctx: Context, private val alarm: Boolean) : View(ctx) {
             paint.textAlign = Paint.Align.CENTER
             c.drawText("1×", 12f, 18f, paint)
         } else {
-            line(4f, 8f, 19f, 8f)
-            line(15.5f, 4.5f, 19f, 8f)
-            line(15.5f, 11.5f, 19f, 8f)
-            line(5f, 16f, 20f, 16f)
-            line(5f, 16f, 8.5f, 12.5f)
-            line(5f, 16f, 8.5f, 19.5f)
+            val box = RectF(4.5f, 4.5f, 19.5f, 19.5f)
+            c.drawArc(box, 200f, 140f, false, paint)
+            c.drawArc(box, 20f, 140f, false, paint)
+            line(19f, 9.5f, 19.5f, 5.5f)
+            line(19f, 9.5f, 15f, 9f)
+            line(5f, 14.5f, 4.5f, 18.5f)
+            line(5f, 14.5f, 9f, 15f)
         }
     }
 }
@@ -163,6 +166,9 @@ class AutoBar(private val a: MainActivity) : LinearLayout(a) {
     private val power = AutoIcon(a, true)
     private val pill = TextView(a)
     private val repeat = AutoIcon(a, false)
+    private val powerCap = TextView(a)
+    private val pillCap = TextView(a)
+    private val repeatCap = TextView(a)
 
     private val tick = object : Runnable {
         override fun run() {
@@ -189,27 +195,35 @@ class AutoBar(private val a: MainActivity) : LinearLayout(a) {
 
         val row = LinearLayout(a)
         row.gravity = Gravity.CENTER
-        fun lp(w: Int): LayoutParams {
-            val l = LayoutParams(w, a.dp(56))
+        fun column(cap: TextView, button: View, w: Int) {
+            val col = LinearLayout(a)
+            col.orientation = VERTICAL
+            col.gravity = Gravity.CENTER_HORIZONTAL
+            cap.textSize = 11f
+            cap.gravity = Gravity.CENTER
+            cap.setPadding(0, 0, 0, a.dp(4))
+            col.addView(cap, LayoutParams(w, LayoutParams.WRAP_CONTENT))
+            col.addView(button, LayoutParams(w, a.dp(56)))
+            val l = LayoutParams(w, LayoutParams.WRAP_CONTENT)
             l.setMargins(a.dp(10), 0, a.dp(10), 0)
-            return l
+            row.addView(col, l)
         }
         pill.gravity = Gravity.CENTER
         pill.textSize = 18f
         pill.typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        row.addView(power, lp(a.dp(56)))
-        row.addView(pill, lp(a.dp(128)))
-        row.addView(repeat, lp(a.dp(56)))
+        column(powerCap, power, a.dp(56))
+        column(pillCap, pill, a.dp(128))
+        column(repeatCap, repeat, a.dp(56))
         addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
         power.setOnClickListener {
             if (locked()) return@setOnClickListener
             if (Auto.on(a)) Auto.setOn(a, false)
-            else if (!Auto.isSet(a)) pickTime()
+            else if (!Auto.isSet(a)) editSheet()
             else if (ready()) Auto.setOn(a, true)
             refresh()
         }
-        pill.setOnClickListener { if (!locked() && ready()) pickTime() }
+        pill.setOnClickListener { if (!locked()) editSheet() }
         repeat.setOnClickListener {
             if (!locked()) {
                 Auto.setDaily(a, !Auto.daily(a))
@@ -240,23 +254,117 @@ class AutoBar(private val a: MainActivity) : LinearLayout(a) {
         return true
     }
 
-    private fun pickTime() {
-        if (!ready()) return
-        TimePickerDialog(a, { _, h, m -> pickDuration(h * 60 + m) }, Auto.start(a) / 60, Auto.start(a) % 60, false).show()
+    private fun txt(t: String, size: Float, color: Int, bold: Boolean): TextView {
+        val v = TextView(a)
+        v.text = t
+        v.textSize = size
+        v.setTextColor(color)
+        v.gravity = Gravity.CENTER
+        if (bold) v.typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        return v
     }
 
-    private fun pickDuration(startMin: Int) {
-        val values = intArrayOf(15, 30, 45, 60, 90, 120, 180, 240)
-        val names = Array(values.size) { Limits.fmtMin(values[it]) }
-        AlertDialog.Builder(a)
-            .setTitle("How long?")
-            .setSingleChoiceItems(names, values.indexOf(Auto.dur(a))) { d, i ->
-                Auto.save(a, startMin, values[i])
-                d.dismiss()
-                refresh()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+    private fun chip(t: String, onTap: () -> Unit): TextView {
+        val v = txt(t, 15f, C_TXT, true)
+        v.setPadding(0, a.dp(11), 0, a.dp(11))
+        v.setOnClickListener { onTap() }
+        pressEffect(v)
+        return v
+    }
+
+    private fun paintChip(v: TextView, sel: Boolean) {
+        v.background = a.rounded(if (sel) C_PRIMARY else C_TILE, 18)
+        v.setTextColor(if (sel) Color.WHITE else C_TXT)
+    }
+
+    private fun line(views: List<View>): LinearLayout {
+        val r = LinearLayout(a)
+        r.gravity = Gravity.CENTER_VERTICAL
+        for (v in views) {
+            val l = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+            l.setMargins(a.dp(3), 0, a.dp(3), 0)
+            r.addView(v, l)
+        }
+        return r
+    }
+
+    /** Time, duration aur Daily / Once: sab ek popup mein, app ke theme mein. */
+    private fun editSheet() {
+        if (!ready()) return
+        var start = Auto.start(a)
+        var dur = Auto.dur(a)
+        var daily = Auto.daily(a)
+
+        val time = txt("", 36f, C_TXT, true)
+        val hint = txt("", 13f, a.C_DIMTXT, false)
+        val durations = intArrayOf(15, 30, 45, 60, 90, 120, 180, 240)
+        val chips = ArrayList<TextView>()
+        lateinit var dailyChip: TextView
+        lateinit var onceChip: TextView
+
+        fun show() {
+            time.text = clock12(start)
+            val wait = (start - Schedule.nowMin() + 1440) % 1440
+            val end = clock12((start + dur) % 1440)
+            hint.text = "Starts in " + Limits.fmtMin(if (wait == 0) 1440 else wait) + "  ·  ends " + end
+            for (i in chips.indices) paintChip(chips[i], durations[i] == dur)
+            paintChip(dailyChip, daily)
+            paintChip(onceChip, !daily)
+        }
+        fun step(label: String, delta: Int) = chip(label) {
+            start = (start + delta + 1440) % 1440
+            show()
+        }.also { paintChip(it, false) }
+
+        val root = LinearLayout(a)
+        root.orientation = VERTICAL
+        root.background = a.rounded(C_CARD, 28)
+        root.setPadding(a.dp(20), a.dp(18), a.dp(20), a.dp(18))
+        fun add(v: View, top: Int) {
+            val l = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            l.topMargin = a.dp(top)
+            root.addView(v, l)
+        }
+
+        add(txt("Auto start", 20f, C_TXT, true), 0)
+        add(time, 8)
+        add(hint, 0)
+        add(line(listOf(step("−1h", -60), step("−5m", -5), step("+5m", 5), step("+1h", 60))), 12)
+
+        add(txt("Duration", 12f, a.C_DIMTXT, false), 14)
+        for (d in durations) {
+            chips.add(chip(Limits.fmtMin(d)) {
+                dur = d
+                show()
+            })
+        }
+        add(line(chips.subList(0, 4)), 6)
+        add(line(chips.subList(4, 8)), 6)
+
+        dailyChip = chip("Daily") { daily = true; show() }
+        onceChip = chip("Once") { daily = false; show() }
+        add(line(listOf(dailyChip, onceChip)), 16)
+
+        val scroll = ScrollView(a)
+        scroll.addView(root)
+        val dlg = AlertDialog.Builder(a).setView(scroll).create()
+
+        val cancel = chip("Cancel") { dlg.dismiss() }
+        cancel.background = a.rounded(C_LINE, 20)
+        val save = chip("Save") {
+            Auto.setDaily(a, daily)
+            Auto.save(a, start, dur)
+            dlg.dismiss()
+            refresh()
+        }
+        save.background = a.rounded(C_PRIMARY, 20)
+        save.setTextColor(Color.WHITE)
+        add(line(listOf(cancel, save)), 14)
+
+        show()
+        dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dlg.show()
+        dlg.window?.setLayout(minOf(a.dp(360), a.resources.displayMetrics.widthPixels), LayoutParams.WRAP_CONTENT)
     }
 
     private fun soon(): Boolean =
@@ -267,6 +375,15 @@ class AutoBar(private val a: MainActivity) : LinearLayout(a) {
         val left = (Auto.next(a) - System.currentTimeMillis()).coerceAtLeast(0L)
         val soon = soon()
         status.visibility = if (Store.sessionOn(a)) View.INVISIBLE else View.VISIBLE
+        // aakhri 5 min mein upar wala "Ends at" chhupao, warna wo auto time ka lagta hai
+        val box = parent as? LinearLayout
+        if (box != null) box.getChildAt(box.indexOfChild(this) - 1)?.alpha = if (soon) 0f else 1f
+        powerCap.text = if (on) "ON" else "OFF"
+        pillCap.text = if (Auto.isSet(a)) "for " + Limits.fmtMin(Auto.dur(a)) else "start time"
+        repeatCap.text = if (Auto.daily(a)) "Daily" else "Once"
+        powerCap.setTextColor(if (on) C_PRIMARY else a.C_DIMTXT)
+        pillCap.setTextColor(a.C_DIMTXT)
+        repeatCap.setTextColor(a.C_DIMTXT)
         status.text = when {
             !on -> "Auto start is off"
             soon -> String.format("Starting in %d:%02d  ·  Skip", left / 60_000L, left / 1000L % 60L)
