@@ -21,6 +21,8 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.NumberPicker
+import android.view.ViewGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import java.util.Calendar
@@ -155,7 +157,7 @@ object Auto {
             Notification.Builder(c, CH)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
                 .setContentTitle("Focus session starts soon")
-                .setContentText("Starts at ${clock12(start(c))}")
+                .setContentText("Starts at ${clock12(start(c))}. Expand to skip.")
                 .addAction(Notification.Action.Builder(null, "Skip", skipIntent).build())
                 .setContentIntent(open)
                 .setAutoCancel(true)
@@ -313,6 +315,19 @@ class AutoBar(private val a: MainActivity) : LinearLayout(a) {
         return v
     }
 
+    private fun wheel(names: Array<String>): NumberPicker {
+        val p = NumberPicker(a)
+        p.minValue = 0
+        p.maxValue = names.size - 1
+        p.displayedValues = names
+        p.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        if (Build.VERSION.SDK_INT >= 29) {
+            p.textColor = C_TXT
+            p.textSize = a.dp(24).toFloat()
+        }
+        return p
+    }
+
     private fun chip(t: String, onTap: () -> Unit): TextView {
         val v = txt(t, 15f, C_TXT, true)
         v.setPadding(0, a.dp(11), 0, a.dp(11))
@@ -344,9 +359,11 @@ class AutoBar(private val a: MainActivity) : LinearLayout(a) {
         var dur = Auto.dur(a)
         var daily = Auto.daily(a)
 
-        val time = txt("", 36f, C_TXT, true)
+        // Once naya set kar rahe ho to abhi se 5 min aage se shuru
+        if (!daily && !Auto.on(a)) start = (Schedule.nowMin() + 5) % 1440
+
         val hint = txt("", 13f, a.C_DIMTXT, false)
-        val durations = intArrayOf(15, 30, 45, 60, 90, 120, 180, 240)
+        val durations = intArrayOf(15, 30, 45, 60, 120, 180)
         val chips = ArrayList<TextView>()
         lateinit var dailyChip: TextView
         lateinit var onceChip: TextView
@@ -354,8 +371,17 @@ class AutoBar(private val a: MainActivity) : LinearLayout(a) {
         val saved = LinearLayout(a)
         var fillSaved: () -> Unit = {}
 
+        // alarm jaise wheel: ghanta, minute, AM/PM
+        val hour = wheel(Array(12) { "${it + 1}" })
+        val minute = wheel(Array(60) { String.format("%02d", it) })
+        val half = wheel(arrayOf("AM", "PM"))
+        half.wrapSelectorWheel = false
+
         fun show() {
-            time.text = clock12(start)
+            val h12 = (start / 60) % 12
+            hour.value = if (h12 == 0) 11 else h12 - 1
+            minute.value = start % 60
+            half.value = start / 720
             val wait = (start - Schedule.nowMin() + 1440) % 1440
             val end = clock12((start + dur) % 1440)
             hint.text = "Starts in " + Limits.fmtMin(if (wait == 0) 1440 else wait) + "  ·  ends " + end
@@ -366,10 +392,12 @@ class AutoBar(private val a: MainActivity) : LinearLayout(a) {
             paintChip(dailyChip, daily)
             paintChip(onceChip, !daily)
         }
-        fun step(label: String, delta: Int) = chip(label) {
-            start = (start + delta + 1440) % 1440
-            show()
-        }.also { paintChip(it, false) }
+        for (w in listOf(hour, minute, half)) {
+            w.setOnValueChangedListener { _, _, _ ->
+                start = half.value * 720 + ((hour.value + 1) % 12) * 60 + minute.value
+                show()
+            }
+        }
 
         val root = LinearLayout(a)
         root.orientation = VERTICAL
@@ -381,12 +409,11 @@ class AutoBar(private val a: MainActivity) : LinearLayout(a) {
             root.addView(v, l)
         }
 
-        add(txt("Auto start", 20f, C_TXT, true), 0)
         onceChip = chip("Once") { daily = false; show() }
         dailyChip = chip("Daily") { daily = true; show() }
-        add(line(listOf(onceChip, dailyChip)), 12)
+        add(line(listOf(onceChip, dailyChip)), 0)
 
-        quick = line(listOf(1, 2, 5, 10).map { n ->
+        quick = line(listOf(1, 5, 10, 30).map { n ->
             chip("in ${n}m") {
                 start = (Schedule.nowMin() + n) % 1440
                 show()
@@ -417,19 +444,23 @@ class AutoBar(private val a: MainActivity) : LinearLayout(a) {
         }
         add(saved, 8)
 
-        add(time, 8)
-        add(hint, 0)
-        add(line(listOf(step("−1h", -60), step("−1m", -1), step("+1m", 1), step("+1h", 60))), 12)
+        val wheels = LinearLayout(a)
+        wheels.gravity = Gravity.CENTER
+        for (w in listOf(hour, minute, half)) {
+            val l = LayoutParams(a.dp(76), a.dp(140))
+            l.setMargins(a.dp(6), 0, a.dp(6), 0)
+            wheels.addView(w, l)
+        }
+        add(wheels, 10)
+        add(hint, 4)
 
-        add(txt("Duration", 12f, a.C_DIMTXT, false), 14)
         for (d in durations) {
             chips.add(chip(Limits.fmtMin(d)) {
                 dur = d
                 show()
             })
         }
-        add(line(chips.subList(0, 4)), 6)
-        add(line(chips.subList(4, 8)), 6)
+        add(line(chips), 14)
 
         val scroll = ScrollView(a)
         scroll.addView(root)
