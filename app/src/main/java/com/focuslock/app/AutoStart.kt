@@ -5,6 +5,10 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.os.Build
+import android.widget.Toast
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
@@ -23,7 +27,15 @@ import java.util.Calendar
 
 /** Tay time par session khud shuru. */
 object Auto {
-    private const val CH = "auto"
+    private const val CH = "auto2"
+    private const val SKIP = "com.focuslock.app.SKIP_AUTO"
+    private var listening = false
+    private val skipRx = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            skip(c)
+            Toast.makeText(c, "Auto start skipped", Toast.LENGTH_SHORT).show()
+        }
+    }
     private const val ID = 13
     const val WARN_MS = 5 * 60_000L
     private var lastCheck = 0L
@@ -48,6 +60,28 @@ object Auto {
         p(c).edit().putInt("start", startMin).putInt("dur", durMin).putLong("handled", 0L).apply()
         setOn(c, true)
     }
+
+    /** Daily wale pichhle 3 time (start to duration). */
+    fun presets(c: Context): List<Pair<Int, Int>> =
+        (p(c).getString("presets", "") ?: "").split(",").mapNotNull {
+            val x = it.split(":")
+            if (x.size == 2) Pair(x[0].toInt(), x[1].toInt()) else null
+        }
+
+    private fun storePresets(c: Context, l: List<Pair<Int, Int>>) {
+        p(c).edit().putString("presets", l.joinToString(",") { "${it.first}:${it.second}" }).apply()
+    }
+
+    fun addPreset(c: Context, startMin: Int, durMin: Int) {
+        storePresets(c, (listOf(Pair(startMin, durMin)) + presets(c).filter { it.first != startMin }).take(3))
+    }
+
+    fun removePreset(c: Context, startMin: Int) {
+        storePresets(c, presets(c).filter { it.first != startMin })
+    }
+
+    /** Aaj ka time nikal chuka? */
+    fun passed(c: Context) = at(c, 0) <= System.currentTimeMillis()
 
     private fun at(c: Context, dayShift: Int): Long {
         val cal = Calendar.getInstance()
@@ -97,7 +131,20 @@ object Auto {
         if (n - now > WARN_MS || p(c).getLong("warned", 0L) == n || Store.sessionOn(c)) return
         p(c).edit().putLong("warned", n).apply()
         val m = c.getSystemService(NotificationManager::class.java)
-        m.createNotificationChannel(NotificationChannel(CH, "Auto start", NotificationManager.IMPORTANCE_DEFAULT))
+        m.createNotificationChannel(NotificationChannel(CH, "Auto start", NotificationManager.IMPORTANCE_HIGH))
+        val app = c.applicationContext
+        if (!listening) {
+            listening = true
+            if (Build.VERSION.SDK_INT >= 33) {
+                app.registerReceiver(skipRx, IntentFilter(SKIP), Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                app.registerReceiver(skipRx, IntentFilter(SKIP))
+            }
+        }
+        val skipIntent = PendingIntent.getBroadcast(
+            app, 5, Intent(SKIP).setPackage(app.packageName),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
         val open = PendingIntent.getActivity(
             c, 4,
             Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -108,7 +155,8 @@ object Auto {
             Notification.Builder(c, CH)
                 .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
                 .setContentTitle("Focus session starts soon")
-                .setContentText("Starts at ${clock12(start(c))}. Open FocusLock to skip.")
+                .setContentText("Starts at ${clock12(start(c))}")
+                .addAction(Notification.Action.Builder(null, "Skip", skipIntent).build())
                 .setContentIntent(open)
                 .setAutoCancel(true)
                 .setTimeoutAfter((n - now).coerceAtLeast(1000L))
@@ -220,6 +268,7 @@ class AutoBar(private val a: MainActivity) : LinearLayout(a) {
             if (locked()) return@setOnClickListener
             if (Auto.on(a)) Auto.setOn(a, false)
             else if (!Auto.isSet(a)) editSheet()
+            else if (!Auto.daily(a) && Auto.passed(a)) editSheet()
             else if (ready()) Auto.setOn(a, true)
             refresh()
         }
@@ -301,6 +350,9 @@ class AutoBar(private val a: MainActivity) : LinearLayout(a) {
         val chips = ArrayList<TextView>()
         lateinit var dailyChip: TextView
         lateinit var onceChip: TextView
+        lateinit var quick: View
+        val saved = LinearLayout(a)
+        var fillSaved: () -> Unit = {}
 
         fun show() {
             time.text = clock12(start)
@@ -308,6 +360,9 @@ class AutoBar(private val a: MainActivity) : LinearLayout(a) {
             val end = clock12((start + dur) % 1440)
             hint.text = "Starts in " + Limits.fmtMin(if (wait == 0) 1440 else wait) + "  ·  ends " + end
             for (i in chips.indices) paintChip(chips[i], durations[i] == dur)
+            quick.visibility = if (daily) View.GONE else View.VISIBLE
+            fillSaved()
+            saved.visibility = if (daily && saved.childCount > 0) View.VISIBLE else View.GONE
             paintChip(dailyChip, daily)
             paintChip(onceChip, !daily)
         }
@@ -327,9 +382,44 @@ class AutoBar(private val a: MainActivity) : LinearLayout(a) {
         }
 
         add(txt("Auto start", 20f, C_TXT, true), 0)
+        onceChip = chip("Once") { daily = false; show() }
+        dailyChip = chip("Daily") { daily = true; show() }
+        add(line(listOf(onceChip, dailyChip)), 12)
+
+        quick = line(listOf(1, 2, 5, 10).map { n ->
+            chip("in ${n}m") {
+                start = (Schedule.nowMin() + n) % 1440
+                show()
+            }.also { paintChip(it, false) }
+        })
+        add(quick, 8)
+
+        fillSaved = {
+            saved.removeAllViews()
+            for ((s, d) in Auto.presets(a)) {
+                val c = chip(clock12(s) + "\n" + Limits.fmtMin(d)) {
+                    start = s
+                    dur = d
+                    show()
+                }
+                c.textSize = 13f
+                paintChip(c, s == start && d == dur)
+                c.setOnLongClickListener {
+                    Auto.removePreset(a, s)
+                    a.toast("Removed")
+                    show()
+                    true
+                }
+                val l = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+                l.setMargins(a.dp(3), 0, a.dp(3), 0)
+                saved.addView(c, l)
+            }
+        }
+        add(saved, 8)
+
         add(time, 8)
         add(hint, 0)
-        add(line(listOf(step("−1h", -60), step("−5m", -5), step("+5m", 5), step("+1h", 60))), 12)
+        add(line(listOf(step("−1h", -60), step("−1m", -1), step("+1m", 1), step("+1h", 60))), 12)
 
         add(txt("Duration", 12f, a.C_DIMTXT, false), 14)
         for (d in durations) {
@@ -341,10 +431,6 @@ class AutoBar(private val a: MainActivity) : LinearLayout(a) {
         add(line(chips.subList(0, 4)), 6)
         add(line(chips.subList(4, 8)), 6)
 
-        dailyChip = chip("Daily") { daily = true; show() }
-        onceChip = chip("Once") { daily = false; show() }
-        add(line(listOf(dailyChip, onceChip)), 16)
-
         val scroll = ScrollView(a)
         scroll.addView(root)
         val dlg = AlertDialog.Builder(a).setView(scroll).create()
@@ -354,6 +440,7 @@ class AutoBar(private val a: MainActivity) : LinearLayout(a) {
         val save = chip("Save") {
             Auto.setDaily(a, daily)
             Auto.save(a, start, dur)
+            if (daily) Auto.addPreset(a, start, dur)
             dlg.dismiss()
             refresh()
         }
