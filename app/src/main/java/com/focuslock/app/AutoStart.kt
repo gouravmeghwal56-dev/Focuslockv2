@@ -34,7 +34,7 @@ object Auto {
     fun on(c: Context) = p(c).getBoolean("on", false)
     fun start(c: Context) = p(c).getInt("start", 18 * 60)
     fun dur(c: Context) = p(c).getInt("dur", 180)
-    fun daily(c: Context) = p(c).getBoolean("daily", true)
+    fun daily(c: Context) = p(c).getBoolean("daily", false)
     fun setDaily(c: Context, v: Boolean) { p(c).edit().putBoolean("daily", v).apply() }
     private fun handled(c: Context) = p(c).getLong("handled", 0L)
 
