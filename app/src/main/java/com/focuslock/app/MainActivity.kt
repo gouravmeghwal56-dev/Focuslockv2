@@ -752,55 +752,7 @@ class MainActivity : Activity() {
         caption.letterSpacing = 0.1f
         caption.setTextColor(C_TXT)
 
-        // controls: reset / play / stop
-        controls = LinearLayout(this)
-        controls.orientation = LinearLayout.HORIZONTAL
-        controls.gravity = Gravity.CENTER
-
-        val reset = IconView(this, IconView.RESET)
-        reset.setPadding(dp(14), dp(14), dp(14), dp(14))
-        reset.background = oval(C_TILE)
-        reset.setOnClickListener {
-            if (Store.active(this)) {
-                toast("Can't change while a session is running")
-            } else {
-                untilAt = 0L
-                durMin = 180
-                refreshDur(false)
-                updateLeft()
-            }
-        }
-        val play = IconView(this, IconView.PLAY)
-        play.tint = Color.WHITE
-        play.setPadding(dp(30), dp(14), dp(30), dp(14))
-        play.background = rounded(C_PRIMARY, 28)
-        play.setOnClickListener {
-            if (Store.active(this)) toast("A session is already running") else startFocus()
-        }
-        val stop = IconView(this, IconView.STOP)
-        stop.setPadding(dp(14), dp(14), dp(14), dp(14))
-        stop.background = oval(C_TILE)
-        stop.setOnClickListener {
-            if (!Store.active(this)) {
-                toast("No session is running")
-            } else if (Store.strict(this)) {
-                toast("Strict mode is ON, can't end early")
-            } else if (Store.sessionOn(this)) {
-                Store.stopSession(this)
-                render()
-                updateLeft()
-            } else {
-                toast("Routine is running, turn it off from the Schedule tab")
-            }
-        }
-        fun cl(w: Int): LinearLayout.LayoutParams {
-            val l = LinearLayout.LayoutParams(w, dp(56))
-            l.setMargins(dp(10), 0, dp(10), 0)
-            return l
-        }
-        controls.addView(reset, cl(dp(56)))
-        controls.addView(play, cl(dp(112)))
-        controls.addView(stop, cl(dp(56)))
+                controls = AutoBar(this)
 
         content.addView(pc, LinearLayout.LayoutParams(MATCH, 0, 1f))
         content.addView(bagsView, LinearLayout.LayoutParams(MATCH, 0, 1f))
