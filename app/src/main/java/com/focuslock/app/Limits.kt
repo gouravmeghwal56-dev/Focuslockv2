@@ -497,9 +497,9 @@ object LimitsUi {
         return false
     }
 
-    /** Earn / Block ko OFF ya dheela karna: pehle 10 min wait, phir 10 min ke andar badlo. */
+    /** Kisi bhi rule ko OFF ya dheela karna: pehle 10 min wait, phir 10 min ke andar badlo. */
     private fun canEase(a: MainActivity, pkg: String): Boolean {
-        if (!Limits.isOn(a, pkg) || Limits.mode(a, pkg) == Limits.LIMIT) return true
+        if (!Limits.isOn(a, pkg)) return true
         val at = Limits.easeAt(a, pkg)
         val now = System.currentTimeMillis()
         if (at > 0L && now >= at && now <= at + Limits.READY_MS) return true
@@ -595,7 +595,8 @@ object LimitsUi {
         }
         val cur = if (isNew) -1 else Limits.mode(a, pkg)
         option("Limit", "Some minutes free every day", cur == Limits.LIMIT) {
-            if (isNew || canEase(a, pkg)) editLimit(a, pkg)
+            // pehle se Limit hai to dialog khulne do; wait sirf badhane par (Save mein check)
+            if (isNew || cur == Limits.LIMIT || canEase(a, pkg)) editLimit(a, pkg)
         }
         option("Earn", "Opens only with earned time", cur == Limits.EARN) {
             if (isNew || cur == Limits.EARN || cur == Limits.LIMIT || canEase(a, pkg)) {
@@ -658,6 +659,8 @@ object LimitsUi {
                     total = 5
                     a.toast("Minimum limit is 5 min")
                 }
+                val raising = pkg in Limits.pkgs(a) && Limits.mode(a, pkg) == Limits.LIMIT && total > Limits.limitMin(a, pkg)
+                if (raising && !canEase(a, pkg)) return@setPositiveButton
                 Limits.setRule(a, pkg, Limits.LIMIT, true, total)
                 totalUsedMin(a, true)
                 a.onLimitsTabChanged()
