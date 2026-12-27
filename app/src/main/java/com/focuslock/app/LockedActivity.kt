@@ -4,9 +4,11 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -57,23 +59,32 @@ class LockedActivity : Activity() {
         val dens = resources.displayMetrics.density
         fun d(v: Int) = (v * dens).toInt()
 
-        window.statusBarColor = C_BG
-        window.navigationBarColor = C_BG
+        // Sleep Lock: kaali screen, halke rang aur kam brightness (sirf is screen par)
+        val bg = if (sleep) Color.BLACK else C_BG
+        val lp = window.attributes
+        lp.screenBrightness = if (sleep) 0.02f else -1f
+        window.attributes = lp
+        window.setBackgroundDrawable(ColorDrawable(bg))
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
+        if (sleep) window.decorView.systemUiVisibility = 0
 
         val root = LinearLayout(this)
         root.orientation = LinearLayout.VERTICAL
         root.gravity = Gravity.CENTER
-        root.setBackgroundColor(C_BG)
+        root.setBackgroundColor(bg)
         root.setPadding(d(32), d(32), d(32), d(32))
 
         val icon = if (sleep) ScheduleIconView.MOON else ScheduleIconView.LOCK
-        root.addView(ScheduleIconView(this, icon, C_ORANGE), LinearLayout.LayoutParams(d(76), d(76)))
+        val iconTint = if (sleep) Color.parseColor("#7A3F1C") else C_ORANGE
+        val iconView: View = ScheduleIconView(this, icon, iconTint)
+        root.addView(iconView, LinearLayout.LayoutParams(d(76), d(76)))
 
         val title = TextView(this)
         title.text = if (sleep) "Sleep Lock" else "Study First"
         title.textSize = 30f
         title.typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        title.setTextColor(C_TXT)
+        title.setTextColor(if (sleep) Color.parseColor("#8A8583") else C_TXT)
         title.gravity = Gravity.CENTER
         val tl = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         tl.topMargin = d(18)
@@ -82,13 +93,13 @@ class LockedActivity : Activity() {
         val sub = TextView(this)
         sub.text = if (sleep) "Opens at " + clock12(Schedule.sleepEnd(this)) else msg
         sub.textSize = 18f
-        sub.setTextColor(Color.parseColor("#A9A2A0"))
+        sub.setTextColor(Color.parseColor(if (sleep) "#55514F" else "#A9A2A0"))
         sub.gravity = Gravity.CENTER
         val sl = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         sl.topMargin = d(8)
         root.addView(sub, sl)
 
-        fun button(label: String, bg: Int, fg: Int, onClick: () -> Unit) {
+        fun button(label: String, fill: Int, fg: Int, onClick: () -> Unit) {
             val b = TextView(this)
             b.text = label
             b.textSize = 17f
@@ -96,18 +107,20 @@ class LockedActivity : Activity() {
             b.setTextColor(fg)
             b.gravity = Gravity.CENTER
             val g = GradientDrawable()
-            g.setColor(bg)
+            g.setColor(fill)
             g.cornerRadius = d(26).toFloat()
             b.background = g
             b.setOnClickListener { onClick() }
-            val lp = LinearLayout.LayoutParams(d(280), d(54))
-            lp.topMargin = d(14)
-            root.addView(b, lp)
+            val bp = LinearLayout.LayoutParams(d(280), d(54))
+            bp.topMargin = d(14)
+            root.addView(b, bp)
         }
         if (!sleep) {
             button("Start focus session", C_ORANGE, Color.WHITE) { startSession() }
+            button("Go home", C_TILE, C_TXT) { goHome() }
+        } else {
+            button("Go home", Color.parseColor("#161514"), Color.parseColor("#8A8583")) { goHome() }
         }
-        button("Go home", C_TILE, C_TXT) { goHome() }
 
         setContentView(root)
     }
