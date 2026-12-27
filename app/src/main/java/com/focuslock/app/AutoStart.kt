@@ -224,6 +224,7 @@ class AutoBar(private val a: MainActivity) : LinearLayout(a) {
     private val tick = object : Runnable {
         override fun run() {
             if (a.accEnabled()) Auto.check(a)
+            AutoBackup.maybe(a)
             refresh()
             postDelayed(this, 1000L)
         }
