@@ -13,6 +13,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.os.Process
 import android.provider.Settings
 import android.text.Editable
@@ -37,15 +38,75 @@ object Limits {
 
     const val DEFAULT_MIN = 30
 
-    fun pkgs(c: Context): Set<String> = HashSet(p(c).getStringSet("pkgs", emptySet()) ?: emptySet())
+    const val LIMIT = 0
+    const val EARN = 1
+    const val BLOCK = 2
+    const val WAIT_MS = 10 * 60_000L
+
+    /** List ki saari apps (toggle OFF wali bhi). */
+    fun allPkgs(c: Context): Set<String> = HashSet(p(c).getStringSet("pkgs", emptySet()) ?: emptySet())
+    private fun offSet(c: Context): Set<String> = HashSet(p(c).getStringSet("off", emptySet()) ?: emptySet())
+
+    /** Jin par rule abhi chalu hai (BlockService inhi ko check karta hai). */
+    fun pkgs(c: Context): Set<String> = allPkgs(c) - offSet(c)
+    fun isOn(c: Context, pkg: String) = pkg !in offSet(c)
+    fun mode(c: Context, pkg: String) = p(c).getInt("mode_$pkg", LIMIT)
     fun limitMin(c: Context, pkg: String): Int = p(c).getInt("lim_$pkg", DEFAULT_MIN)
 
-    fun setLimit(c: Context, pkg: String, min: Int) {
-        p(c).edit().putStringSet("pkgs", pkgs(c) + pkg).putInt("lim_$pkg", min).apply()
+    /** Rule lagao / badlo / toggle. */
+    fun setRule(c: Context, pkg: String, mode: Int, on: Boolean, min: Int = limitMin(c, pkg)) {
+        leaveEarn(c, pkg)
+        p(c).edit()
+            .putStringSet("pkgs", allPkgs(c) + pkg)
+            .putStringSet("off", if (on) offSet(c) - pkg else offSet(c) + pkg)
+            .putInt("mode_$pkg", mode)
+            .putInt("lim_$pkg", min)
+            .remove("ease_$pkg")
+            .apply()
+        enterEarn(c, pkg)
     }
 
     fun removeLimit(c: Context, pkg: String) {
-        p(c).edit().putStringSet("pkgs", pkgs(c) - pkg).remove("lim_$pkg").apply()
+        leaveEarn(c, pkg)
+        p(c).edit().putStringSet("pkgs", allPkgs(c) - pkg).putStringSet("off", offSet(c) - pkg)
+            .remove("lim_$pkg").remove("mode_$pkg").remove("ease_$pkg").apply()
+    }
+
+    // Earn / Block ko dheela karne se pehle 10 min ka wait
+    fun easeAt(c: Context, pkg: String) = p(c).getLong("ease_$pkg", 0L)
+    fun askEase(c: Context, pkg: String) {
+        p(c).edit().putLong("ease_$pkg", System.currentTimeMillis() + WAIT_MS).apply()
+    }
+
+    // ---------- Kamaye time ka hisab ----------
+    private fun usedMs(c: Context, pkg: String) = usedToday(c, setOf(pkg))[pkg] ?: 0L
+
+    private fun base(c: Context, pkg: String): Long {
+        val x = (p(c).getString("base_$pkg", "") ?: "").split("|")
+        return if (x.size == 2 && x[0] == dayStr()) x[1].toLong() else 0L
+    }
+
+    private fun spentSaved(c: Context): Long =
+        if (p(c).getString("sp_day", "") == dayStr()) p(c).getLong("sp_ms", 0L) else 0L
+
+    private fun leaveEarn(c: Context, pkg: String) {
+        if (pkg !in pkgs(c) || mode(c, pkg) != EARN) return
+        val add = (usedMs(c, pkg) - base(c, pkg)).coerceAtLeast(0L)
+        p(c).edit().putLong("sp_ms", spentSaved(c) + add).putString("sp_day", dayStr()).apply()
+    }
+
+    private fun enterEarn(c: Context, pkg: String) {
+        if (pkg !in pkgs(c) || mode(c, pkg) != EARN) return
+        p(c).edit().putString("base_$pkg", dayStr() + "|" + usedMs(c, pkg)).apply()
+    }
+
+    fun earnedLeftMs(c: Context): Long {
+        if (!hasAccess(c)) return 0L
+        val apps = pkgs(c).filter { mode(c, it) == EARN }.toSet()
+        val used = usedToday(c, apps)
+        var spent = spentSaved(c)
+        for (k in apps) spent += ((used[k] ?: 0L) - base(c, k)).coerceAtLeast(0L)
+        return (rewardMin(c) * 60_000L - spent).coerceAtLeast(0L)
     }
 
     /** Is app ki apni roz ki limit (milliseconds). Reward alag pool hai, neeche reached() me judta hai. */
@@ -104,8 +165,8 @@ object Limits {
     }
 
     // ---------- Reward minutes ----------
-    // Session poora khatam hua to session ke minutes ka 1/4 (max 15). Beech me chhoda to kuch nahi.
-    // Reward usi din ke liye hai, kisi bhi limited app par chalta hai.
+    // Har poore 1 ghante par 15 min. Beech me chhoda to kuch nahi.
+    // Usi din ke liye, sirf Earn wali apps par chalta hai.
     const val MAX_REWARD_PER_SESSION = 15
 
     private fun dayStr(): String {
@@ -124,37 +185,24 @@ object Limits {
         val until = Store.until(c)
         if (until <= 0L || System.currentTimeMillis() < until) return
         if (p(c).getLong("rw_settled", 0L) == until) return
-        val earn = minOf(MAX_REWARD_PER_SESSION, Store.sessionMinutes(c) / 4)
+        // har poora 1 ghanta = 15 min
+        val earn = Store.sessionMinutes(c) / 60 * MAX_REWARD_PER_SESSION
         p(c).edit().putLong("rw_settled", until).apply()
         if (earn > 0) {
             p(c).edit().putString("rw_day", dayStr()).putInt("rw_min", rewardMin(c) + earn).apply()
         }
     }
 
-    /** Sab limited apps ka limit se upar ka total time (ms). */
-    fun overMs(c: Context): Long {
-        val set = pkgs(c)
-        if (set.isEmpty()) return 0L
-        val used = usedToday(c, set)
-        var over = 0L
-        for (k in set) over += maxOf(0L, (used[k] ?: 0L) - limitMs(c, k))
-        return over
-    }
-
-    fun rewardLeftMin(c: Context): Int {
-        val left = rewardMin(c) * 60_000L - overMs(c)
-        return (left.coerceAtLeast(0L) / 60_000L).toInt()
-    }
+    fun rewardLeftMin(c: Context): Int = ((earnedLeftMs(c) + 59_999L) / 60_000L).toInt()
 
     fun reached(c: Context, pkg: String): Boolean {
         settleReward(c)
-        val set = pkgs(c)
-        if (pkg !in set) return false
-        val used = usedToday(c, set)
-        if ((used[pkg] ?: 0L) < limitMs(c, pkg)) return false
-        var over = 0L
-        for (k in set) over += maxOf(0L, (used[k] ?: 0L) - limitMs(c, k))
-        return over >= rewardMin(c) * 60_000L
+        if (pkg !in pkgs(c)) return false
+        return when (mode(c, pkg)) {
+            BLOCK -> true
+            EARN -> earnedLeftMs(c) <= 0L
+            else -> usedMs(c, pkg) >= limitMs(c, pkg)
+        }
     }
 }
 
@@ -392,57 +440,31 @@ object LimitsUi {
             col.addView(gap(a))
         }
 
-        // 2) Reward
+        // 2) Meri apps: ek saaf list
         Limits.settleReward(a)
-        val earned = Limits.rewardMin(a)
-        val rewardSub = if (earned == 0) "1h focus \u2192 up to 15m"
-            else "Left " + Limits.rewardLeftMin(a) + "m of " + earned + "m today"
-        val rewardTag = if (earned == 0) null else Limits.fmtMin(Limits.rewardLeftMin(a))
-        col.addView(infoCard(a, ScheduleIconView.GIFT, "Reward", rewardSub, rewardTag) {
-            a.toast("Finish a full session: 1h = 15m reward. Quit early = no reward")
-        })
-        col.addView(gap(a))
-
-        // 3) App Limits
-        val set = Limits.pkgs(a).toList().sortedBy { label(a, it).lowercase() }
+        val set = Limits.allPkgs(a).toList().sortedBy { label(a, it).lowercase() }
         val used = Limits.usedToday(a, set.toSet())
         val lc = card(a)
-        val head = TextView(a)
-        head.text = "App Limits"
-        head.textSize = 18f
-        head.typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        head.setTextColor(C_TXT)
         val headRow = LinearLayout(a)
-        headRow.orientation = LinearLayout.HORIZONTAL
         headRow.gravity = Gravity.CENTER_VERTICAL
-        headRow.setPadding(0, 0, 0, a.dp(6))
-        headRow.addView(iconBox(a, LineIconView(a, LineIconView.LAYERS).also { it.tint = C_ORANGE }))
-        headRow.addView(head)
+        headRow.setPadding(a.dp(4), a.dp(4), a.dp(4), a.dp(8))
+        headRow.addView(text(a, "My apps", 18f, C_TXT, true), LinearLayout.LayoutParams(0, a.WRAP, 1f))
+        headRow.addView(text(a, Limits.fmtMin(Limits.rewardLeftMin(a)) + " earned", 14f, C_ORANGE, true))
         lc.addView(headRow)
-
         if (set.isEmpty()) {
-            val empty = TextView(a)
-            empty.text = "No app yet. Tap Add App and set a daily limit."
-            empty.textSize = 14f
-            empty.setTextColor(a.C_DIMTXT)
-            empty.setPadding(a.dp(4), a.dp(4), a.dp(4), a.dp(10))
+            val empty = text(a, "No app yet. 1h full session = 15m earned.", 14f, a.C_DIMTXT, false)
+            empty.setPadding(a.dp(4), a.dp(8), a.dp(4), a.dp(8))
             lc.addView(empty)
         }
         for (pkg in set) {
-            val lim = Limits.limitMin(a, pkg)
-            val usedMin = ((used[pkg] ?: 0L) / 60_000L).toInt()
-            lc.addView(appRow(a, pkg, usedMin, lim))
-            lc.addView(gap(a, 8))
+            val line = View(a)
+            line.setBackgroundColor(C_LINE)
+            lc.addView(line, LinearLayout.LayoutParams(a.MATCH, 1))
+            lc.addView(appRow(a, pkg, ((used[pkg] ?: 0L) / 60_000L).toInt()))
         }
-
-        val add = TextView(a)
-        add.text = "+  Add App"
-        add.textSize = 16f
+        val add = text(a, "+  Add app", 16f, C_ORANGE, true)
         add.gravity = Gravity.CENTER
-        add.typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        add.setTextColor(C_ORANGE)
-        add.background = a.rounded(Color.parseColor("#FDE9DD"), 22)
-        add.setOnClickListener { pickApp(a) }
+        add.setOnClickListener { if (!locked(a)) pickApp(a) }
         pressEffect(add)
         lc.addView(add, LinearLayout.LayoutParams(a.MATCH, a.dp(48)))
         col.addView(lc)
@@ -457,60 +479,138 @@ object LimitsUi {
         return sv
     }
 
-    private fun appRow(a: MainActivity, pkg: String, usedMin: Int, limMin: Int): View {
-        val row = LinearLayout(a)
-        row.orientation = LinearLayout.HORIZONTAL
-        row.gravity = Gravity.CENTER_VERTICAL
-        row.background = a.rounded((C_TILE and 0x00FFFFFF) or 0x59000000, 18)
-        row.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10))
+    private fun text(a: MainActivity, t: String, size: Float, color: Int, bold: Boolean): TextView {
+        val v = TextView(a)
+        v.text = t
+        v.textSize = size
+        v.setTextColor(color)
+        if (bold) v.typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        return v
+    }
 
+    private fun locked(a: MainActivity): Boolean {
+        if (Store.sessionOn(a) && Store.strict(a)) {
+            a.toast("Strict mode is ON, can't change right now")
+            return true
+        }
+        return false
+    }
+
+    /** Earn / Block ko OFF ya dheela karna: pehle 10 min wait, phir 10 min ke andar badlo. */
+    private fun canEase(a: MainActivity, pkg: String): Boolean {
+        if (!Limits.isOn(a, pkg) || Limits.mode(a, pkg) == Limits.LIMIT) return true
+        val at = Limits.easeAt(a, pkg)
+        val now = System.currentTimeMillis()
+        if (at > 0L && now >= at && now <= at + Limits.WAIT_MS) return true
+        if (now < at) {
+            a.toast("Wait " + Limits.fmtMin(((at - now + 59_999L) / 60_000L).toInt()) + " more")
+        } else {
+            Limits.askEase(a, pkg)
+            a.toast("Come back after 10 min to change this")
+            a.onLimitsTabChanged()
+        }
+        return false
+    }
+
+    private fun appRow(a: MainActivity, pkg: String, usedMin: Int): View {
+        val on = Limits.isOn(a, pkg)
+        val mode = Limits.mode(a, pkg)
+        val row = LinearLayout(a)
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(a.dp(4), a.dp(12), a.dp(4), a.dp(12))
         val iv = ImageView(a)
         try {
             iv.setImageDrawable(a.packageManager.getApplicationIcon(pkg))
         } catch (e: Exception) {
         }
-        row.addView(iv, LinearLayout.LayoutParams(a.dp(44), a.dp(44)))
+        iv.alpha = if (on) 1f else 0.4f
+        row.addView(iv, LinearLayout.LayoutParams(a.dp(38), a.dp(38)))
 
         val col = LinearLayout(a)
         col.orientation = LinearLayout.VERTICAL
-        col.setPadding(a.dp(12), 0, a.dp(6), 0)
-        val top = LinearLayout(a)
-        top.orientation = LinearLayout.HORIZONTAL
-        val name = TextView(a)
-        name.text = label(a, pkg)
-        name.textSize = 17f
-        name.maxLines = 1
-        name.typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        name.setTextColor(C_TXT)
-        val time = TextView(a)
-        time.text = Limits.fmtMin(usedMin) + " / " + Limits.fmtMin(limMin)
-        time.textSize = 15f
-        val over = usedMin >= limMin
-        time.setTextColor(if (over) Color.parseColor("#D93025") else C_TXT)
-        top.addView(name, LinearLayout.LayoutParams(0, a.WRAP, 1f))
-        top.addView(time, LinearLayout.LayoutParams(a.WRAP, a.WRAP))
-        col.addView(top)
-        val frac = if (limMin > 0) usedMin.toFloat() / limMin.toFloat() else 1f
-        val bar = LimitBarView(a, frac, if (over) Color.parseColor("#D93025") else C_ORANGE)
-        val bl = LinearLayout.LayoutParams(a.MATCH, a.dp(8))
-        bl.topMargin = a.dp(8)
-        col.addView(bar, bl)
+        col.setPadding(a.dp(14), 0, a.dp(8), 0)
+        col.addView(text(a, label(a, pkg), 16f, if (on) C_TXT else a.C_DIMTXT, false))
+        val at = Limits.easeAt(a, pkg)
+        val now = System.currentTimeMillis()
+        val status = when {
+            !on -> "Off"
+            now < at -> "Can change in " + Limits.fmtMin(((at - now + 59_999L) / 60_000L).toInt())
+            at > 0L && now <= at + Limits.WAIT_MS -> "Ready to change"
+            mode == Limits.BLOCK -> "Blocked"
+            mode == Limits.EARN -> "Earn to open"
+            else -> Limits.fmtMin(usedMin) + " of " + Limits.fmtMin(Limits.limitMin(a, pkg))
+        }
+        col.addView(text(a, status, 12f, a.C_DIMTXT, false))
         row.addView(col, LinearLayout.LayoutParams(0, a.WRAP, 1f))
 
-        val arrow = TextView(a)
-        arrow.text = "\u203A"
-        arrow.textSize = 26f
-        arrow.setTextColor(a.C_DIMTXT)
-        row.addView(arrow, LinearLayout.LayoutParams(a.WRAP, a.WRAP))
-
-        row.setOnClickListener { editLimit(a, pkg, false) }
+        val sw = SwitchView(a, on)
+        sw.setOnClickListener {
+            if (!locked(a) && (!on || canEase(a, pkg))) {
+                Limits.setRule(a, pkg, mode, !on)
+                a.onLimitsTabChanged()
+            }
+        }
+        row.addView(sw, LinearLayout.LayoutParams(a.dp(40), a.dp(22)))
+        row.setOnClickListener { if (!locked(a)) ruleSheet(a, pkg, false) }
         pressEffect(row)
         return row
     }
 
-    /** Hours + minutes (5 min steps) wala dialog. Naye app par Save dabane par hi add hota hai. */
-    private fun editLimit(a: MainActivity, pkg: String, isNew: Boolean) {
-        val cur = if (isNew) Limits.DEFAULT_MIN else Limits.limitMin(a, pkg)
+    /** App ka rule chuno: Limit / Earn / Block. */
+    private fun ruleSheet(a: MainActivity, pkg: String, isNew: Boolean) {
+        val root = LinearLayout(a)
+        root.orientation = LinearLayout.VERTICAL
+        root.background = a.rounded(C_CARD, 28)
+        root.setPadding(a.dp(20), a.dp(18), a.dp(20), a.dp(18))
+        root.minimumWidth = a.dp(300)
+        root.addView(text(a, label(a, pkg), 20f, C_TXT, true))
+        val dlg = AlertDialog.Builder(a).setView(root).create()
+        fun option(title: String, sub: String, sel: Boolean, onTap: () -> Unit) {
+            val b = LinearLayout(a)
+            b.orientation = LinearLayout.VERTICAL
+            b.background = a.rounded(if (sel) C_ORANGE else C_TILE, 18)
+            b.setPadding(a.dp(16), a.dp(10), a.dp(16), a.dp(10))
+            b.addView(text(a, title, 16f, if (sel) Color.WHITE else C_TXT, true))
+            b.addView(text(a, sub, 12f, if (sel) Color.WHITE else a.C_DIMTXT, false))
+            b.setOnClickListener {
+                dlg.dismiss()
+                onTap()
+            }
+            pressEffect(b)
+            val lp = LinearLayout.LayoutParams(a.MATCH, a.WRAP)
+            lp.topMargin = a.dp(10)
+            root.addView(b, lp)
+        }
+        val cur = if (isNew) -1 else Limits.mode(a, pkg)
+        option("Limit", "Some minutes free every day", cur == Limits.LIMIT) {
+            if (isNew || canEase(a, pkg)) editLimit(a, pkg)
+        }
+        option("Earn", "Opens only with earned time", cur == Limits.EARN) {
+            if (isNew || cur == Limits.EARN || cur == Limits.LIMIT || canEase(a, pkg)) {
+                Limits.setRule(a, pkg, Limits.EARN, true)
+                a.onLimitsTabChanged()
+            }
+        }
+        option("Block", "Never opens. 10 min wait to remove", cur == Limits.BLOCK) {
+            Limits.setRule(a, pkg, Limits.BLOCK, true)
+            a.onLimitsTabChanged()
+        }
+        if (!isNew) {
+            option("Remove", "Take it off this list", false) {
+                if (canEase(a, pkg)) {
+                    Limits.removeLimit(a, pkg)
+                    totalUsedMin(a, true)
+                    a.onLimitsTabChanged()
+                }
+            }
+        }
+        dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dlg.show()
+    }
+
+    /** Hours + minutes (5 min steps) wala dialog. Save dabane par hi rule lagta hai. */
+    private fun editLimit(a: MainActivity, pkg: String) {
+        val cur = Limits.limitMin(a, pkg)
         val hp = NumberPicker(a)
         hp.minValue = 0
         hp.maxValue = 12
@@ -546,24 +646,17 @@ object LimitsUi {
                     total = 5
                     a.toast("Minimum limit is 5 min")
                 }
-                Limits.setLimit(a, pkg, total)
+                Limits.setRule(a, pkg, Limits.LIMIT, true, total)
                 totalUsedMin(a, true)
                 a.onLimitsTabChanged()
             }
             .setNegativeButton("Cancel", null)
-        if (!isNew) {
-            b.setNeutralButton("Remove") { _, _ ->
-                Limits.removeLimit(a, pkg)
-                totalUsedMin(a, true)
-                a.onLimitsTabChanged()
-            }
-        }
         b.show()
     }
 
     private fun pickApp(a: MainActivity) {
         val pm = a.packageManager
-        val have = Limits.pkgs(a)
+        val have = Limits.allPkgs(a)
         val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val base = pm.queryIntentActivities(i, 0)
             .map { AppItem(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
@@ -609,7 +702,7 @@ object LimitsUi {
         lv.setOnItemClickListener { _, _, pos, _ ->
             val item = shown[pos]
             dlg?.dismiss()
-            editLimit(a, item.pkg, true)
+            ruleSheet(a, item.pkg, true)
         }
         search.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) {
@@ -622,7 +715,7 @@ object LimitsUi {
         })
         col.addView(lv, LinearLayout.LayoutParams(a.MATCH, a.dp(360)))
         dlg = AlertDialog.Builder(a)
-            .setTitle("Add app limit")
+            .setTitle("Add app")
             .setView(col)
             .setNegativeButton("Cancel", null)
             .create()
