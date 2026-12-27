@@ -19,7 +19,7 @@ object AutoBackup {
 
     /** Settings mein dikhane ke liye. */
     fun last(c: Context): String {
-        val day = p(c).getString("day", "") ?: ""
+        val day = p(c).getString("latest_day", "") ?: ""
         if (day.isEmpty()) return "Never"
         if (day == today()) return "Today"
         val d = SimpleDateFormat("yyyyMMdd", Locale.US).parse(day) ?: return "Never"
@@ -27,21 +27,23 @@ object AutoBackup {
     }
 
     fun maybe(a: MainActivity) {
-        if (Build.VERSION.SDK_INT < 29 || p(a).getString("day", "") == today()) return
+        if (Build.VERSION.SDK_INT < 29 || p(a).getString("latest_day", "") == today()) return
+        // naye / khaali install par file mat banao, warna "latest" khaali ho jayegi
+        if (Store.selected(a).isEmpty() && Limits.allPkgs(a).isEmpty()) return
         try {
             val bytes = a.backupJson().toByteArray(Charsets.UTF_8)
-            val old = p(a).getString("uri", null)
+            val old = p(a).getString("latest_uri", null)
             if (old != null && write(a, Uri.parse(old), bytes)) {
-                p(a).edit().putString("day", today()).apply()
+                p(a).edit().putString("latest_day", today()).apply()
                 return
             }
             // pehli baar, ya purani file hata di gayi
             val v = ContentValues()
-            v.put(MediaStore.MediaColumns.DISPLAY_NAME, "focuslock-auto-" + today() + ".json")
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, "focuslock-latest.json")
             v.put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
             v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/FocusLock")
             val uri = a.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: return
-            if (write(a, uri, bytes)) p(a).edit().putString("uri", uri.toString()).putString("day", today()).apply()
+            if (write(a, uri, bytes)) p(a).edit().putString("latest_uri", uri.toString()).putString("latest_day", today()).apply()
         } catch (e: Exception) {
         }
     }
