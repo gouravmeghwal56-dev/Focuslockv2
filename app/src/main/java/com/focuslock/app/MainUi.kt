@@ -196,7 +196,7 @@ fun MainActivity.showSettings() {
 
     divider()
     section("DATA")
-    row(LineIconView.BACKUP, "Backup data", null, null) { startBackup() }
+        row(LineIconView.BACKUP, "Backup data", "Auto: " + AutoBackup.last(this), null) { startBackup() }
     row(LineIconView.RESTORE, "Restore data", null, null) { startRestore() }
 
     divider()
