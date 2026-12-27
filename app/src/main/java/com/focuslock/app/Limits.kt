@@ -42,6 +42,7 @@ object Limits {
     const val EARN = 1
     const val BLOCK = 2
     const val WAIT_MS = 10 * 60_000L
+    const val READY_MS = 60 * 60_000L   // wait ke baad badalne ke liye 1 ghanta
 
     /** List ki saari apps (toggle OFF wali bhi). */
     fun allPkgs(c: Context): Set<String> = HashSet(p(c).getStringSet("pkgs", emptySet()) ?: emptySet())
@@ -501,12 +502,12 @@ object LimitsUi {
         if (!Limits.isOn(a, pkg) || Limits.mode(a, pkg) == Limits.LIMIT) return true
         val at = Limits.easeAt(a, pkg)
         val now = System.currentTimeMillis()
-        if (at > 0L && now >= at && now <= at + Limits.WAIT_MS) return true
+        if (at > 0L && now >= at && now <= at + Limits.READY_MS) return true
         if (now < at) {
             a.toast("Wait " + Limits.fmtMin(((at - now + 59_999L) / 60_000L).toInt()) + " more")
         } else {
             Limits.askEase(a, pkg)
-            a.toast("Come back after 10 min to change this")
+            a.toast("Change it after 10 min. You will have 1 hour.")
             a.onLimitsTabChanged()
         }
         return false
@@ -530,17 +531,28 @@ object LimitsUi {
         col.orientation = LinearLayout.VERTICAL
         col.setPadding(a.dp(14), 0, a.dp(8), 0)
         col.addView(text(a, label(a, pkg), 16f, if (on) C_TXT else a.C_DIMTXT, false))
-        val at = Limits.easeAt(a, pkg)
-        val now = System.currentTimeMillis()
-        val status = when {
-            !on -> "Off"
-            now < at -> "Can change in " + Limits.fmtMin(((at - now + 59_999L) / 60_000L).toInt())
-            at > 0L && now <= at + Limits.WAIT_MS -> "Ready to change"
-            mode == Limits.BLOCK -> "Blocked"
-            mode == Limits.EARN -> "Earn to open"
-            else -> Limits.fmtMin(usedMin) + " of " + Limits.fmtMin(Limits.limitMin(a, pkg))
+        val stat = text(a, "", 12f, a.C_DIMTXT, false)
+        // countdown har second chalta hai, khatam hote hi "Ready" dikhta hai
+        val tick = object : Runnable {
+            override fun run() {
+                val at = Limits.easeAt(a, pkg)
+                val now = System.currentTimeMillis()
+                val left = (at - now + 999L) / 1000L
+                val ready = on && at > 0L && now >= at && now <= at + Limits.READY_MS
+                stat.text = when {
+                    !on -> "Off"
+                    now < at -> String.format("Can change in %d:%02d", left / 60L, left % 60L)
+                    ready -> "Ready: tap to change"
+                    mode == Limits.BLOCK -> "Blocked"
+                    mode == Limits.EARN -> "Earn to open"
+                    else -> Limits.fmtMin(usedMin) + " of " + Limits.fmtMin(Limits.limitMin(a, pkg))
+                }
+                stat.setTextColor(if (ready) C_ORANGE else a.C_DIMTXT)
+                if (now < at) stat.postDelayed(this, 1000L)
+            }
         }
-        col.addView(text(a, status, 12f, a.C_DIMTXT, false))
+        tick.run()
+        col.addView(stat)
         row.addView(col, LinearLayout.LayoutParams(0, a.WRAP, 1f))
 
         val sw = SwitchView(a, on)
