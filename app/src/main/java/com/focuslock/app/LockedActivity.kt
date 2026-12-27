@@ -7,13 +7,47 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 
 /** Study First / Sleep Lock ki chhoti "Locked" screen. */
 class LockedActivity : Activity() {
+
+    private val ui = Handler(Looper.getMainLooper())
+    private val dim = Runnable { setBright(0.02f) }
+
+    private fun setBright(v: Float) {
+        val lp = window.attributes
+        lp.screenBrightness = v   // -1 = phone ki apni brightness
+        window.attributes = lp
+    }
+
+    /** Sleep screen: pehle normal brightness, 3 second baad dim. Touch karne par phir se. */
+    private fun wake() {
+        ui.removeCallbacks(dim)
+        setBright(-1f)
+        if (intent?.getBooleanExtra("sleep", false) == true) ui.postDelayed(dim, 3000L)
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) wake()
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        wake()
+    }
+
+    override fun onPause() {
+        ui.removeCallbacks(dim)
+        super.onPause()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,11 +93,9 @@ class LockedActivity : Activity() {
         val dens = resources.displayMetrics.density
         fun d(v: Int) = (v * dens).toInt()
 
-        // Sleep Lock: kaali screen, halke rang aur kam brightness (sirf is screen par)
+        // Sleep Lock: kaali screen, halke rang (brightness wake() sambhalta hai)
         val bg = if (sleep) Color.BLACK else C_BG
-        val lp = window.attributes
-        lp.screenBrightness = if (sleep) 0.02f else -1f
-        window.attributes = lp
+        wake()
         window.setBackgroundDrawable(ColorDrawable(bg))
         window.statusBarColor = bg
         window.navigationBarColor = bg
