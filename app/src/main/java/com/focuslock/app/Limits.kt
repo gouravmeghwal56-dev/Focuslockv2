@@ -42,7 +42,7 @@ object Limits {
     const val EARN = 1
     const val BLOCK = 2
     const val WAIT_MS = 10 * 60_000L
-    const val READY_MS = 60 * 60_000L   // wait ke baad badalne ke liye 1 ghanta
+    const val READY_MS = 12 * 60 * 60_000L   // unlock hone ke baad 12 ghante tak khula
 
     /** List ki saari apps (toggle OFF wali bhi). */
     fun allPkgs(c: Context): Set<String> = HashSet(p(c).getStringSet("pkgs", emptySet()) ?: emptySet())
@@ -51,6 +51,7 @@ object Limits {
     /** Jin par rule abhi chalu hai (BlockService inhi ko check karta hai). */
     fun pkgs(c: Context): Set<String> = allPkgs(c) - offSet(c)
     fun isOn(c: Context, pkg: String) = pkg !in offSet(c)
+
     fun mode(c: Context, pkg: String) = p(c).getInt("mode_$pkg", LIMIT)
     fun limitMin(c: Context, pkg: String): Int = p(c).getInt("lim_$pkg", DEFAULT_MIN)
 
@@ -489,6 +490,13 @@ object LimitsUi {
         return v
     }
 
+    /** Millis ko "11:17 AM" jaisa. */
+    private fun timeAt(ms: Long): String {
+        val c = Calendar.getInstance()
+        c.timeInMillis = ms
+        return clock12(c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE))
+    }
+
     private fun locked(a: MainActivity): Boolean {
         if (Store.sessionOn(a) && Store.strict(a)) {
             a.toast("Strict mode is ON, can't change right now")
@@ -497,17 +505,17 @@ object LimitsUi {
         return false
     }
 
-    /** Kisi bhi rule ko OFF ya dheela karna: pehle 10 min wait, phir 10 min ke andar badlo. */
+    /** Rule dheela karna ho to: 10 min ruko, phir jab chaho badlo (dobara wait nahi). */
     private fun canEase(a: MainActivity, pkg: String): Boolean {
         if (!Limits.isOn(a, pkg)) return true
         val at = Limits.easeAt(a, pkg)
         val now = System.currentTimeMillis()
         if (at > 0L && now >= at && now <= at + Limits.READY_MS) return true
         if (now < at) {
-            a.toast("Wait " + Limits.fmtMin(((at - now + 59_999L) / 60_000L).toInt()) + " more")
+            a.toast("Still locked. Unlocks at " + timeAt(at + 59_999L))
         } else {
             Limits.askEase(a, pkg)
-            a.toast("Change it after 10 min. You will have 1 hour.")
+            a.toast("Settings unlock at " + timeAt(Limits.easeAt(a, pkg) + 59_999L))
             a.onLimitsTabChanged()
         }
         return false
@@ -532,22 +540,22 @@ object LimitsUi {
         col.setPadding(a.dp(14), 0, a.dp(8), 0)
         col.addView(text(a, label(a, pkg), 16f, if (on) C_TXT else a.C_DIMTXT, false))
         val stat = text(a, "", 12f, a.C_DIMTXT, false)
-        // countdown har second chalta hai, khatam hote hi "Ready" dikhta hai
+        // countdown har second; khatam hote hi "Unlocked" dikhta hai
         val tick = object : Runnable {
             override fun run() {
                 val at = Limits.easeAt(a, pkg)
                 val now = System.currentTimeMillis()
                 val left = (at - now + 999L) / 1000L
-                val ready = on && at > 0L && now >= at && now <= at + Limits.READY_MS
+                val open = on && at > 0L && now >= at && now <= at + Limits.READY_MS
                 stat.text = when {
                     !on -> "Off"
-                    now < at -> String.format("Can change in %d:%02d", left / 60L, left % 60L)
-                    ready -> "Ready: tap to change"
+                    now < at -> String.format("Unlocks in %d:%02d", left / 60L, left % 60L)
+                    open -> "Unlocked \u00B7 switch off or tap to change"
                     mode == Limits.BLOCK -> "Blocked"
                     mode == Limits.EARN -> "Earn to open"
                     else -> Limits.fmtMin(usedMin) + " of " + Limits.fmtMin(Limits.limitMin(a, pkg))
                 }
-                stat.setTextColor(if (ready) C_ORANGE else a.C_DIMTXT)
+                stat.setTextColor(if (open) C_ORANGE else a.C_DIMTXT)
                 if (now < at) stat.postDelayed(this, 1000L)
             }
         }
